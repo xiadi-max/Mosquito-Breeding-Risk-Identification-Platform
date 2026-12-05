@@ -1,0 +1,37 @@
+name: Mirror WebODM images to GHCR
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - source: webodm/webodm_webapp:latest
+            target: webodm-webapp:latest
+          - source: webodm/webodm_db:18
+            target: webodm-db:18
+          - source: webodm/nodeodx:latest
+            target: webodm-nodeodx:latest
+          - source: valkey/valkey:9.1-alpine
+            target: webodm-valkey:9.1-alpine
+    steps:
+      - name: Authenticate to GitHub Container Registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Copy official image
+        env:
+          SOURCE: ${{ matrix.source }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          destination="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${TARGET}"
+          docker pull "$SOURCE"
+          docker tag "$SOURCE" "$destination"
+          docker push "$destination"
