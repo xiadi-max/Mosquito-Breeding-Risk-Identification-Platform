@@ -2,6 +2,9 @@ name: Mirror WebODM images to GHCR
 
 on:
   workflow_dispatch:
+  push:
+    branches: [infra/webodm-image-mirror]
+    paths: [.github/workflows/mirror-webodm-images.yml]
 
 permissions:
   contents: read
