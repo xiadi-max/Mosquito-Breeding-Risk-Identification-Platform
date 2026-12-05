@@ -10,6 +10,7 @@ from app.core.db import get_schema_revision
 from app.domain.schemas import ProviderSummary, VersionResponse
 from app.adapters.detection.ultralytics import installed_ultralytics_version
 from app.adapters.mosaic.opencv import opencv_runtime_available
+from app.adapters.mosaic.webodm import webodm_configuration_ready
 
 
 router = APIRouter(tags=["system"])
@@ -33,6 +34,10 @@ def version(request: Request) -> VersionResponse:
                 or (
                     settings.mosaic_provider == "opencv"
                     and opencv_runtime_available()
+                )
+                or (
+                    settings.mosaic_provider == "webodm"
+                    and webodm_configuration_ready(settings)
                 ),
             ),
             "detector": ProviderSummary(

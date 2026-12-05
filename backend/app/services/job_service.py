@@ -20,6 +20,7 @@ from app.repositories.image_repository import ImageRepository
 from app.repositories.job_repository import ACTIVE_JOB_STATUSES, JobRepository
 from app.services.task_service import TaskService
 from app.adapters.mosaic.opencv import opencv_runtime_available
+from app.adapters.mosaic.webodm import webodm_configuration_ready
 
 
 def _json_object(value: str | None) -> dict[str, Any] | None:
@@ -122,17 +123,17 @@ class JobService:
                 title="请选择一张已拼接图像",
                 detail="已拼接图像模式每个任务使用一张完整区域图；请移除其他影像或新建任务。",
             )
-        if provider == "opencv" and len(images) < 2:
+        if provider in {"opencv", "webodm"} and len(images) < 2:
             raise AppError(
                 status_code=400,
                 code="MOSAIC_INPUT_INSUFFICIENT",
                 title="可拼接影像不足",
-                detail="OpenCV SCANS 拼接至少需要两张来自同一连续区域的影像。",
+                detail="图像拼接至少需要两张来自同一连续区域的影像。",
             )
         unsupported = [
             image.display_name
             for image in images
-            if provider == "opencv"
+            if provider in {"opencv", "webodm"}
             and image.mime_type not in {"image/jpeg", "image/png"}
         ]
         if unsupported:
@@ -145,6 +146,8 @@ class JobService:
                 detail=f"OpenCV SCANS 仅支持 JPG、JPEG、PNG；不支持：{names}{suffix}。",
             )
         options = data.options.model_dump(mode="json")
+        if provider != "webodm" and options.get("orthophoto_resolution") is not None:
+            raise AppError(status_code=400, code="MOSAIC_OPTION_UNSUPPORTED", title="拼接参数不适用", detail="正射影像分辨率仅适用于 WebODM 拼接。")
         input_snapshot = {
             "operation": JobType.MOSAIC.value,
             "provider": provider,
@@ -503,6 +506,8 @@ class JobService:
             configured = not self.settings.production_mode
         elif provider == "opencv":
             configured = opencv_runtime_available()
+        elif provider == "webodm":
+            configured = webodm_configuration_ready(self.settings)
         if self.settings.production_mode and provider not in {self.settings.mosaic_provider, "imported"}:
             configured = False
         if not configured:

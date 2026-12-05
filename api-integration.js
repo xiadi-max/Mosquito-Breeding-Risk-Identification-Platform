@@ -485,9 +485,11 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
   async function startMosaic() {
     const button=qs('#startStitch');
     await run(button,'正在拼接…',async()=>{
-      const resource=await api.post(`/tasks/${requireTask()}/mosaic-jobs`,{provider:'auto'},{'Idempotency-Key':idempotency('mosaic')});
+      const resolution=Number(qs('#orthophotoResolution')?.value);
+      if (!Number.isFinite(resolution) || resolution < 0.1 || resolution > 100) throw new Error('目标地面分辨率请输入 0.1 到 100 厘米/像素');
+      const resource=await api.post(`/tasks/${requireTask()}/mosaic-jobs`,{provider:'auto',options:{orthophoto_resolution:resolution}},{'Idempotency-Key':idempotency('mosaic')});
       const job=await waitForJob(api,resource,current=>{jobProgress(current,'stitchPct');text('stitchCanvasStatus',current.message||current.current_step)});
-      state.mosaic=job.result; await renderMosaicArtifact(job.result); text('stitchCanvasStatus','拼接图已生成'); qs('#toAnnot').disabled=false; toast('SCANS 仿射拼接完成');
+      state.mosaic=job.result; await renderMosaicArtifact(job.result); text('stitchCanvasStatus','拼接图已生成'); qs('#toAnnot').disabled=false; toast('WebODM 拼接完成');
     });
   }
 
@@ -522,10 +524,10 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
     if (qs('#annotPlaceholderRoad')) qs('#annotPlaceholderRoad').style.display = 'none';
     text('mosaicDimensions', `MOSAIC · ${result.width || '--'} × ${result.height || '--'} px`);
     const quality = result.quality || {};
-    text('qCoverage', quality.strategy === 'opencv_scans_affine' ? 'SCANS 仿射' : (quality.engine || '--'));
-    text('qOverlap', quality.work_scale == null ? '--' : String(quality.work_scale));
+    text('qCoverage', quality.strategy === 'webodm_orthophoto' ? 'WebODM 正射' : quality.strategy === 'opencv_scans_affine' ? 'SCANS 仿射' : (quality.engine || '--'));
+    text('qOverlap', quality.orthophoto_resolution_cm_per_pixel == null ? '--' : `${quality.orthophoto_resolution_cm_per_pixel} cm/px`);
     text('qGps', `${quality.gps_count ?? 0} / ${quality.source_image_count ?? state.images.length}`);
-    text('qError', `${quality.anomalous_images?.length ?? 0} 张`);
+    text('qError', `${result.width ?? '--'} × ${result.height ?? '--'}`);
   }
 
   const svgToNative = ([x,y]) => [x/900*(state.mosaic?.width||state.roi?.source?.width||900), y/545*(state.mosaic?.height||state.roi?.source?.height||545)];

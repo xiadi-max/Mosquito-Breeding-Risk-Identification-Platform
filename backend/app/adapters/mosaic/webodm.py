@@ -278,15 +278,21 @@ class WebODMClient:
 
 
 def _save_jpeg(image: Image.Image, path: Path, *, max_side: int, quality: int) -> tuple[int, int]:
-    rgb = image.convert("RGBA")
-    background = Image.new("RGB", rgb.size, "white")
-    background.paste(rgb, mask=rgb.getchannel("A"))
-    rgb.close()
-    background.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
-    background.save(path, format="JPEG", quality=quality, optimize=True)
-    size = background.size
-    background.close()
-    return size
+    if image.mode == "RGB":
+        output = image.copy() if max_side and max(image.size) > max_side else image
+    elif "A" in image.getbands():
+        output = Image.new("RGB", image.size, "white")
+        output.paste(image, mask=image.getchannel("A"))
+    else:
+        output = image.convert("RGB")
+    try:
+        if max_side:
+            output.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+        output.save(path, format="JPEG", quality=quality, optimize=True)
+        return output.size
+    finally:
+        if output is not image:
+            output.close()
 
 
 def render_web_images(

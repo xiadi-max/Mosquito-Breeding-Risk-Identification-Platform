@@ -1,6 +1,10 @@
-# MosquitoMapper v2.2 Backend
+# MosquitoMapper v2.3 Backend
 
-当前实现阶段：M6 + 最新拼接策略，版本 `0.8.0`。M0-M6 全流程已经完成；生产拼接使用 OpenCV `Stitcher_SCANS` 仿射模型，执行特征匹配、几何配准、曝光/接缝融合和黑边裁切。FastAPI 在 `/` 同源托管 v2.2 工作台，页面默认使用真实 API；开发环境可用 `?demo=1` 显式进入演示模式。
+当前实现阶段：M6 + WebODM 拼接，后端包版本 `0.9.0`。M0-M6 全流程已经完成；默认拼接 Provider 为 WebODM，支持在工作台设置正射影像的目标地面分辨率。FastAPI 在 `/` 同源托管 v2.3 工作台，页面默认使用真实 API；开发环境可用 `?demo=1` 显式进入演示模式。
+
+### WebODM 配置
+
+在 `backend/.env` 中设置 `MOSAIC_PROVIDER=webodm`、`WEBODM_URL`、`WEBODM_USERNAME`、`WEBODM_PASSWORD`。可以参考 `backend/.env.example`；不要提交真实凭据。`WEBODM_ORTHOPHOTO_RESOLUTION=5` 是界面默认值，单位为厘米/像素。用户在拼接页输入的值随作业提交，可覆盖默认值。`WEBODM_JPEG_MAX_SIDE=0` 表示主拼接 JPEG 保持 WebODM 正射 PNG 的像素尺寸；独立网页预览仍限制为最长边 1600 像素。GeoTIFF 原始成果单独保存。运行前确认 WebODM 和处理节点可用，并检查 `/api/v1/health/ready`。
 
 使用当前激活的 Conda 环境启动 API 和 Worker：
 
@@ -23,7 +27,7 @@ python scripts\run_m6_validation.py
 - OpenCV/NumPy（随项目依赖自动安装）
 - 后续真实推理需要受控的 YOLOv13 权重
 
-没有模型或外部 LLM 时，开发和测试环境仍可使用 fake/rules Provider；内部试运行的拼接 Provider 应使用 `opencv`。
+没有模型或外部 LLM 时，开发和测试环境仍可使用 fake/rules Provider；真实 WebODM 拼接需要可用的 WebODM 服务及处理节点。
 
 ## 初始化
 
@@ -141,6 +145,7 @@ python .\scripts\validate_opencv_mosaic.py --input-dir 'E:\图像识别\预处�
 ## 拼接 Provider 范围
 
 - `fake`：测试和联调，输出明确标记 `demo=true`。
-- `opencv`：内部试运行和生产拼接。仅接受至少 2 张 JPG/JPEG/PNG；默认 `work_scale=0.6`、置信阈值 `0.3`、JPEG 质量 `95`。
+- `webodm`：默认真实拼接，至少 2 张 JPG/JPEG/PNG；目标地面分辨率可由工作台设置，原始 GeoTIFF 保留。
+- `opencv`：保留的本地拼接方式；默认 `work_scale=0.6`，输出会缩小，不适合作为高清识别主流程。
 
 该策略适用于同一连续区域、重叠充分、近似共面的影像。它输出像素坐标拼接图，不包含 CRS/GSD，不能标记为测绘级正射成果。默认不对单张原图做去噪、对比度增强、Gamma 或锐化，避免损伤配准特征并制造不一致接缝。

@@ -44,7 +44,16 @@ class Settings(BaseSettings):
     mosaic_job_timeout_seconds: int = Field(default=14_400, ge=30, le=172_800)
     sse_heartbeat_seconds: int = Field(default=15, ge=5, le=60)
 
-    mosaic_provider: Literal["fake", "opencv"] = "opencv"
+    mosaic_provider: Literal["fake", "opencv", "webodm"] = "webodm"
+    webodm_url: str | None = None
+    webodm_username: str | None = None
+    webodm_password: str | None = Field(default=None, repr=False)
+    webodm_verify_ssl: bool = True
+    webodm_poll_seconds: int = Field(default=10, ge=1, le=300)
+    webodm_request_timeout_seconds: int = Field(default=3600, ge=30, le=7200)
+    webodm_orthophoto_resolution: float = Field(default=5, gt=0, le=100)
+    webodm_jpeg_max_side: int = Field(default=0, ge=0, le=100000)
+    webodm_jpeg_quality: int = Field(default=95, ge=1, le=100)
     mosaic_work_scale: float = Field(default=0.6, gt=0, le=1)
     mosaic_pano_confidence_threshold: float = Field(default=0.3, ge=0, le=1)
     mosaic_black_border_threshold: int = Field(default=2, ge=0, le=255)

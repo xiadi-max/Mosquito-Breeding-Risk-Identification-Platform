@@ -1,15 +1,16 @@
 # Mosquito Breeding Risk Identification Platform
 
-蚊媒潜在孳生地智能识别与巡查工作台（v2.2.2）。项目提供交互式前端、FastAPI 后端、异步作业处理、图像拼接、目标识别、风险分析和报告导出能力。
+蚊媒潜在孳生地智能识别与巡查工作台（v2.3 开发版）。项目提供交互式前端、FastAPI 后端、异步作业处理、图像拼接、目标识别、风险分析和报告导出能力。
 
 
 ## 版本与历史保留
 
-当前工作台版本 **v2.2.2**，后端包版本 **0.9.0**。更新内容及升级说明见 [CHANGELOG.md](CHANGELOG.md)。
+当前工作台版本 **v2.3 开发版**，后端包版本 **0.9.0**。更新内容及升级说明见 [CHANGELOG.md](CHANGELOG.md)。
 
 | 引用 | 用途 |
 | --- | --- |
 | `main` | 最新已同步代码 |
+| `feature/v2.3-webodm` | v2.3 开发分支；尚未发布 |
 | `release/v2.2.2` | 本次版本的发布分支 |
 | `archive/v2.2.1-before-20261205` | 更新前基线快照，指向 `fca509d` |
 | `v2.1.0`、`workbuddy-v1.0` | 原有历史版本，继续保留 |
@@ -29,9 +30,9 @@
 - 任务、图片和产物管理；
 - 异步作业、Worker、进度事件与超时处理；
 - ROI、网格、目标识别结果及人工复核；
-- OpenCV `Stitcher_SCANS` 图像拼接；
+- WebODM 正射影像拼接，支持在界面设置目标地面分辨率；OpenCV `Stitcher_SCANS` 保留为可选 Provider；
 - 风险计算、处置建议与 PDF/Excel 报告导出；
-- v2.2 前端工作台与真实 API 联调；
+- v2.3 前端工作台与真实 API 联调；
 - YOLOv13 与 YOLO11 两套隔离运行配置；
 - 单元、接口、集成和端到端测试。
 
@@ -58,7 +59,7 @@
 
 ## 项目结构
 
-- `index.html`、`api-client.js`、`api-integration.js`：v2.2 前端工作台；
+- `index.html`、`api-client.js`、`api-integration.js`：v2.3 前端工作台；
 - `backend/`：FastAPI 服务、数据库迁移、Worker 与自动化测试；
 - `backend-docs/`：架构、接口、部署和联调文档；
 - `test_pictures/`：本地测试图像。

@@ -228,6 +228,10 @@ class MosaicService:
                 None,
             ),
         ]
+        outputs.extend(
+            (extra.kind, extra.path, extra.filename, extra.mime_type, None, None)
+            for extra in result.extra_artifacts
+        )
         artifact_specs: list[dict[str, Any]] = []
         artifact_ids: dict[str, str] = {}
         moved_paths: list[Path] = []
@@ -268,6 +272,8 @@ class MosaicService:
                 "provider": provider,
                 "quality": result.quality_summary,
             }
+            if ArtifactKind.MOSAIC_GEOTIFF.value in artifact_ids:
+                payload["geotiff_artifact_id"] = artifact_ids[ArtifactKind.MOSAIC_GEOTIFF.value]
             # Only metadata persistence and state transitions occur in this short txn.
             with self.factory() as session:
                 current_job = session.get(Job, job_id)
@@ -290,6 +296,7 @@ class MosaicService:
                                 ArtifactKind.MOSAIC.value,
                                 ArtifactKind.MOSAIC_PREVIEW.value,
                                 ArtifactKind.MOSAIC_QUALITY.value,
+                                ArtifactKind.MOSAIC_GEOTIFF.value,
                             ]
                         ),
                         Artifact.is_current.is_(True),

@@ -34,6 +34,7 @@ class ArtifactKind(StrEnum):
     XLSX = "xlsx"
     PDF = "pdf"
     MOSAIC_QUALITY = "mosaic_quality"
+    MOSAIC_GEOTIFF = "mosaic_geotiff"
 
 
 class JobType(StrEnum):

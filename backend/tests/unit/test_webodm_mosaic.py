@@ -13,8 +13,10 @@ from app.adapters.mosaic.webodm import (
     WebODMMosaicEngine,
     WebODMResponseError,
     webodm_configuration_ready,
+    render_web_images,
 )
 from app.core.config import Settings
+from app.domain.job_schemas import MosaicJobCreate
 
 
 def _settings(**overrides) -> Settings:
@@ -34,6 +36,18 @@ def test_webodm_configuration_and_factory() -> None:
     assert webodm_configuration_ready(settings) is True
     assert isinstance(create_mosaic_engine("webodm", settings), WebODMMosaicEngine)
     assert webodm_configuration_ready(_settings(webodm_password="")) is False
+
+
+def test_webodm_resolution_is_validated_and_full_size_render_is_preserved(tmp_path: Path) -> None:
+    MosaicJobCreate.model_validate({"provider": "webodm", "options": {"orthophoto_resolution": 2.5}})
+    with pytest.raises(ValueError):
+        MosaicJobCreate.model_validate({"provider": "webodm", "options": {"orthophoto_resolution": -1}})
+    source = tmp_path / "orthophoto.png"
+    Image.new("RGB", (1800, 400), (20, 30, 40)).save(source)
+    width, height = render_web_images(source, tmp_path / "mosaic.jpg", tmp_path / "preview.jpg", max_side=0, quality=95)
+    assert (width, height) == (1800, 400)
+    with Image.open(tmp_path / "preview.jpg") as preview:
+        assert preview.width == 1600
 
 
 def test_webodm_engine_submits_polls_downloads_and_renders(

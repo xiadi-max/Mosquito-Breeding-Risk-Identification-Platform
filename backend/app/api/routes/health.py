@@ -12,6 +12,7 @@ from app.core.db import check_database_writable, get_worker_last_seen_at
 from app.domain.schemas import LiveResponse, ReadyResponse
 from app.adapters.detection.ultralytics import installed_ultralytics_version
 from app.adapters.mosaic.opencv import opencv_runtime_available
+from app.adapters.mosaic.webodm import webodm_configuration_ready
 
 
 router = APIRouter(prefix="/health", tags=["health"])
@@ -35,6 +36,8 @@ def _provider_checks(settings: Settings) -> tuple[dict[str, object], bool]:
         mosaic_configured = not settings.production_mode
     elif settings.mosaic_provider == "opencv":
         mosaic_configured = opencv_runtime_available()
+    elif settings.mosaic_provider == "webodm":
+        mosaic_configured = webodm_configuration_ready(settings)
 
     detector_configured = True
     if settings.detector_provider == "fake":
@@ -63,6 +66,7 @@ def _provider_checks(settings: Settings) -> tuple[dict[str, object], bool]:
             "strategy": (
                 "opencv_scans_affine"
                 if settings.mosaic_provider == "opencv"
+                else "webodm_orthophoto" if settings.mosaic_provider == "webodm"
                 else "deterministic_demo_montage"
             ),
         },

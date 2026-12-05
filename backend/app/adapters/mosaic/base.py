@@ -39,6 +39,15 @@ class MosaicResult:
     quality_summary: dict[str, Any] = field(default_factory=dict)
     mosaic_filename: str = "mosaic.png"
     mosaic_mime_type: str = "image/png"
+    extra_artifacts: list[MosaicExtraArtifact] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class MosaicExtraArtifact:
+    kind: str
+    path: Path
+    filename: str
+    mime_type: str
 
 
 class MosaicEngine(Protocol):

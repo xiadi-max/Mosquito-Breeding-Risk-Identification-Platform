@@ -10,15 +10,13 @@ from app.domain.schemas import StrictSchema
 
 
 class MosaicOptions(StrictSchema):
-    """Reserved for versioned, server-approved options; SCANS settings are environment-only."""
-
-    pass
+    orthophoto_resolution: float | None = Field(default=None, gt=0, le=100)
 
 
 class MosaicJobCreate(StrictSchema):
     model_config = ConfigDict(extra="forbid")
 
-    provider: Literal["auto", "fake", "opencv", "imported"] = "auto"
+    provider: Literal["auto", "fake", "opencv", "webodm", "imported"] = "auto"
     options: MosaicOptions = Field(default_factory=MosaicOptions)
 
 
