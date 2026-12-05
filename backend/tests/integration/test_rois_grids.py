@@ -213,3 +213,42 @@ def test_roi_change_marks_current_grid_stale(test_settings, migrated_client) -> 
         assert statuses == ["stale"]
         assert current_roi.version == 2
     engine.dispose()
+
+
+@pytest.mark.integration
+def test_exclusion_roundtrip_grid_and_inference_mask(test_settings, migrated_client):
+    from PIL import Image
+    from app.services.geometry_service import effective_roi_polygons
+    from app.services.roi_inference import mask_tile_to_roi, box_within_roi
+    from app.repositories.roi_repository import ROIRepository
+
+    task_id, mosaic_id = seed_task_and_mosaic(test_settings, width=1920, height=1920)
+    response = migrated_client.put(f"/api/v1/tasks/{task_id}/rois", json={
+        "expected_version": 0, "source_artifact_id": mosaic_id,
+        "items": [
+            {"code": "roof", "polygon": [[0,0],[1920,0],[1920,1920],[0,1920]]},
+            {"code": "road", "operation": "exclude", "polygon": [[640,0],[1280,0],[1280,1920],[640,1920]]},
+        ],
+    })
+    assert response.status_code == 200, response.text
+    saved = migrated_client.get(f"/api/v1/tasks/{task_id}/rois").json()
+    assert {item["code"]: item["operation"] for item in saved["items"]} == {"roof":"include", "road":"exclude"}
+    preview = migrated_client.post(f"/api/v1/tasks/{task_id}/grid-plans/preview", json={
+        "roi_version": saved["version"], "tile_size":640, "overlap":0,
+        "edge_strategy":"pad", "min_roi_intersection":0.1,
+    })
+    assert preview.status_code == 200, preview.text
+    assert len(preview.json()["tiles"]) == 6
+    assert all(tile["source_box"][0] != 640 for tile in preview.json()["tiles"])
+    engine = create_db_engine(test_settings)
+    with create_session_factory(engine)() as session:
+        current = ROIRepository(session).current(task_id)
+        geometry = effective_roi_polygons(current.rois, 1920, 1920)[0]
+        assert geometry.area == 1920 * 1280
+        assert not box_within_roi((700,100,800,200), geometry)
+        assert box_within_roi((100,100,200,200), geometry)
+        image = Image.new("RGB", (640,640), "white")
+        mask_tile_to_roi(image, geometry, 600, 0)
+        assert image.getpixel((10,10)) == (255,255,255)
+        assert image.getpixel((100,10)) == (0,0,0)
+    engine.dispose()

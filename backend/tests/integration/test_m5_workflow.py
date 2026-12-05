@@ -32,6 +32,8 @@ def test_m5_risk_decision_edit_and_all_exports(test_settings,migrated_client):
     risk_id=risk_job["result"]["risk_run_id"]
     results=migrated_client.get(f"/api/v1/tasks/{task_id}/results").json()
     assert results["run_id"]==risk_id and results["summary"]["pending_review_count"]==0
+    assert results["artifacts"]["density_scope"] == "mosaic"
+    assert float(results["artifacts"]["density_bandwidth_px"]) == 180
     assert results["created_at"]
     assert results["metric"]=={
         "code":"relative_kde_clustering_index",

@@ -203,13 +203,19 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
       density = document.createElementNS('http://www.w3.org/2000/svg', 'image');
       density.id = 'densityPreviewImage';
       density.setAttribute('width', '900'); density.setAttribute('height', '570');
-      density.setAttribute('preserveAspectRatio', 'none'); density.setAttribute('opacity', '.58');
+      density.setAttribute('preserveAspectRatio', 'none'); density.setAttribute('opacity', '.85');
       density.style.display = 'none'; svg.insertBefore(density, anchor);
     }
     return {svg, mosaic, density};
   }
 
+  function setInferenceProgress(value){
+    const percent=Math.max(0,Math.min(100,Math.round(Number(value)||0)));
+    const bar=qs('#inferenceProgress');if(bar)bar.value=percent;
+    text('inferencePercent',`${percent}%`);
+  }
   function renderPipelineIdle() {
+    setInferenceProgress(0);text('inferenceTiles','等待开始');
     qsa('.pipe-step').forEach((step, index) => {
       step.className = 'pipe-step';
       step.querySelector('.pipe-state').textContent = index === 0 ? '待开始' : '等待';
@@ -295,6 +301,8 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
     setChip('topModelStatus', configured ? (active ? '已接入' : '已配置') : '不可用', configured ? 'low' : 'high');
     setChip('homeModelStatus', configured ? (active ? '已接入' : '已配置') : '不可用', configured ? 'low' : 'high');
     setChip('modelStatus', configured ? (active ? '真实模型' : '已配置') : '不可用', configured ? 'low' : 'high');
+    const modelVersion = `${provider} ${active?.name || ''}`.match(/yolo(?:v)?[ -]?(\d+)/i);
+    text('modelIcon', modelVersion?.[1] || 'AI');
     text('modelName', active?.name || (provider === 'yolov13' ? '自训练 YOLOv13 检测模型' : `${provider} 检测模型`));
     const details = active
       ? [active.weightsLabel, `${active.inputSize} × ${active.inputSize}`, String(active.device).toUpperCase(), active.codeVersion]
@@ -358,7 +366,7 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
       state.roi = calls[2].value;
       const width = state.roi.source?.width || 900, height = state.roi.source?.height || 545;
       window.setEditorRois?.(state.roi.items.map(roi => ({
-        id:roi.code, visible:roi.visible, points:roi.polygon.map(([x,y]) => [x/width*900,y/height*545]),
+        id:roi.code, visible:roi.visible, operation:roi.operation||'include', points:roi.polygon.map(([x,y]) => [x/width*900,y/height*545]),
       })));
       renderRoiSummary(state.roi);
     }
@@ -368,7 +376,7 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
     if (calls[6].status === 'fulfilled' && calls[6].value.items.length) state.decision = calls[6].value.items[0];
     const mosaicId = state.task?.artifacts?.mosaic_artifact_id || state.task?.artifacts?.mosaic?.id || knownMosaicArtifactId(state.risk);
     if (mosaicId && !state.mosaic) {
-      state.mosaic = {mosaic_artifact_id: mosaicId, width: state.roi?.source?.width, height: state.roi?.source?.height};
+      state.mosaic = {mosaic_artifact_id: mosaicId, preview_artifact_id: state.task?.artifacts?.preview_artifact_id, width: state.roi?.source?.width || state.task?.artifacts?.width, height: state.roi?.source?.height || state.task?.artifacts?.height};
       await renderMosaicArtifact(state.mosaic);
     }
     if (state.risk) renderRisk(state.risk);
@@ -486,9 +494,11 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
   async function renderMosaicArtifact(result) {
     if (!result?.mosaic_artifact_id) return;
     state.mosaicArtifactId = result.mosaic_artifact_id;
-    const directUrl = artifactUrl(result.mosaic_artifact_id);
+    // Display the small preview; keep the original artifact and dimensions for ROI processing.
+    const displayArtifactId = result.preview_artifact_id || result.mosaic_artifact_id;
+    const directUrl = artifactUrl(displayArtifactId);
     const {mosaic: heatMosaic} = ensureHeatImages();
-    const images = ['mosaicPreviewImage', 'annotMosaicPreview', 'heatMosaicPreview'].map(id => qs(`#${id}`)).filter(Boolean);
+    const images = ['mosaicPreviewImage', 'annotMosaicPreview', 'heatMosaicPreview', 'gridMosaicPreview'].map(id => qs(`#${id}`)).filter(Boolean);
     let fallbackStarted = false;
     const applySource = url => images.forEach(image => { setSvgImageHref(image, url); image.style.display = ''; });
     if (heatMosaic) {
@@ -498,7 +508,7 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
         if (fallbackStarted) { text('heatBaseStatus', '实景拼接底图 · 加载失败'); return; }
         fallbackStarted = true;
         try {
-          const response = await api.get(`/artifacts/${result.mosaic_artifact_id}/content`);
+          const response = await api.get(`/artifacts/${displayArtifactId}/content`);
           const blob = await response.blob();
           if (state.mosaicObjectUrl) URL.revokeObjectURL(state.mosaicObjectUrl);
           state.mosaicObjectUrl = URL.createObjectURL(blob);
@@ -530,7 +540,7 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
     if (!localRois.length) throw new Error('至少需要一个检测范围');
     const current=await api.get(`/tasks/${taskId}/rois`), sourceId=state.mosaic?.mosaic_artifact_id||current.source?.artifact_id;
     if (!sourceId) throw new Error('请先完成拼接');
-    state.roi=await api.put(`/tasks/${taskId}/rois`,{expected_version:current.version,source_artifact_id:sourceId,coordinate_space:'mosaic_pixel',items:localRois.map((roi,index)=>({code:roi.id||`ROI-${index+1}`,visible:roi.visible!==false,polygon:roi.points.map(svgToNative)}))});state.gridPreview=null;renderRoiSummary(state.roi);
+    state.roi=await api.put(`/tasks/${taskId}/rois`,{expected_version:current.version,source_artifact_id:sourceId,coordinate_space:'mosaic_pixel',items:localRois.map((roi,index)=>({code:roi.id||`ROI-${index+1}`,visible:roi.visible!==false,operation:roi.operation||'include',polygon:roi.points.map(svgToNative)}))});state.gridPreview=null;renderRoiSummary(state.roi);
     toast('检测范围已保存到服务端'); return state.roi;
   }
 
@@ -550,10 +560,19 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
     }
     image.setAttribute('width', width); image.setAttribute('height', height);
     image.setAttribute('preserveAspectRatio', 'none');
-    const artifactId = source?.artifact_id || knownMosaicArtifactId();
-    if (artifactId) { setSvgImageHref(image, artifactUrl(artifactId)); image.style.display = ''; }
+    const artifactId = state.mosaic?.preview_artifact_id;
+    const previewUrl = qs('#annotMosaicPreview')?.getAttribute('href') || (artifactId ? artifactUrl(artifactId) : null);
+    if (previewUrl) { setSvgImageHref(image, previewUrl); image.style.display = ''; }
     else { clearSvgImageHref(image); image.style.display = 'none'; }
     const clip = qs('#roiClip'); clip.replaceChildren();
+    let mask = qs('#gridExclusions');
+    if (!mask) { mask = document.createElementNS('http://www.w3.org/2000/svg', 'mask'); mask.id = 'gridExclusions'; svg.querySelector('defs').appendChild(mask); }
+    mask.setAttribute('maskUnits', 'userSpaceOnUse');
+    for (const [key,value] of Object.entries({x:0,y:0,width,height})) mask.setAttribute(key,value);
+    mask.replaceChildren();
+    const background = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    background.setAttribute('width',width);background.setAttribute('height',height);background.setAttribute('fill','white');mask.appendChild(background);
+    layer.setAttribute('mask','url(#gridExclusions)');
     let outlines = qs('#gridRoiOutlines');
     if (!outlines) {
       outlines = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -564,10 +583,11 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
       if (roi.visible === false) continue;
       const polygon = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
       polygon.setAttribute('points', roi.polygon.map(point => point.join(',')).join(' '));
-      clip.appendChild(polygon);
+      if (roi.operation === 'exclude') { polygon.setAttribute('fill','black');mask.appendChild(polygon); }
+      else clip.appendChild(polygon);
       const outline = polygon.cloneNode();
       outline.setAttribute('fill', 'rgba(91,224,204,.045)');
-      outline.setAttribute('stroke', '#5be0cc'); outline.setAttribute('stroke-width', '2');
+      outline.setAttribute('stroke', roi.operation === 'exclude' ? '#ff806f' : '#5be0cc'); outline.setAttribute('stroke-width', '2');
       outline.setAttribute('vector-effect', 'non-scaling-stroke');
       outlines.appendChild(outline);
     }
@@ -664,6 +684,9 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
   }
   function renderInferenceSummary(data){
     if(data?.run_id){
+      setInferenceProgress(100);
+      const count=state.gridPlan?.count;
+      text('inferenceTiles',Number.isInteger(count)?`${count} / ${count} 个网格`:'全部网格已完成');
       qsa('.pipe-step').forEach(step=>{step.className='pipe-step done';step.querySelector('.pipe-state').textContent='完成'});
       qs('#runModel').textContent='重新运行模型推理';
     }else{
@@ -677,6 +700,7 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
       if(state.system?.providers?.detector && !state.system.providers.detector.configured)throw new Error('服务端检测模型检查未通过，请检查权重与运行时版本');
       if(!state.gridPlan)state.gridPlan=await api.get(`/tasks/${requireTask()}/grid-plan`);
       state.risk=null;state.decision=null;resetResultPanel();resetDecisionPanel();
+      setInferenceProgress(0);text('inferenceTiles','等待执行');
       const minimum=+qs('#confRange').value/100;
       const resource=await api.post(`/tasks/${state.taskId}/inference-jobs`,{grid_plan_id:state.gridPlan.id,provider:'auto',infer_min_confidence:minimum,review_threshold:Math.max(minimum,.5),auto_accept_threshold:Math.max(minimum,.8),nms_iou:.45},{'Idempotency-Key':idempotency('inference')});
       await waitForJob(api,resource,job=>updatePipeline(job));
@@ -684,11 +708,28 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
     });
     if(completed){renderInferenceSummary(state.detections);toast(`真实模型推理完成：${state.detections.stats.total} 个结果，${state.detections.stats.pending} 个待复核`)}
   }
+  let lastInferenceStep = 0;
   function updatePipeline(job){
     const steps=qsa('.pipe-step');
-    if(job.status==='succeeded'||job.progress>=100){steps.forEach(step=>{step.className='pipe-step done';step.querySelector('.pipe-state').textContent='完成'});return}
+    const failed = job.status === 'failed';
+    setInferenceProgress(job.status==='succeeded'?100:job.progress);
+    const tileCount=(job.message||'').match(/已识别 (\d+) \/ (\d+)/);
+    if(tileCount)text('inferenceTiles',`${tileCount[1]} / ${tileCount[2]} 个网格`);
+    text('inferenceStatus', failed ? (job.error?.detail || job.message || '推理失败，请查看 Worker 日志') : (job.message || '等待 Worker 执行'));
+    qs('#inferenceStatus')?.setAttribute('data-failed', String(failed));
+    if(job.status==='succeeded'){
+      const total=job.result?.total_tile_count,processed=job.result?.processed_tile_count;
+      if(Number.isInteger(total)&&Number.isInteger(processed)){
+        const message=`已识别 ${processed} / ${total} 个网格 · 全部推理完成`;
+        text('inferenceTiles',`${processed} / ${total} 个网格`);
+        text('inferenceStatus',message);if(steps[1])steps[1].querySelector('.pipe-sub').textContent=message;
+      }
+      steps.forEach(step=>{step.className='pipe-step done';step.querySelector('.pipe-state').textContent='完成'});return;
+    }
     const map={queued:0,load_model:0,load_tiles:0,detect:1,nms:2,map_coordinates:2,class_aware_nms:2,persist:3,review_queue:3,build_review_queue:3};
-    const active=map[job.current_step]??0;
+    const active=map[job.current_step]??(failed?lastInferenceStep:0);
+    if(!failed)lastInferenceStep=active;
+    if (steps[active] && job.message) steps[active].querySelector('.pipe-sub').textContent = job.message;
     steps.forEach((step,index)=>{step.className=`pipe-step${index<active?' done':index===active?' active':''}`;step.querySelector('.pipe-state').textContent=index<active?'完成':index===active?(job.status==='failed'?'失败':`${job.progress}%`):'等待'});
   }
   async function review(item,button,action){
@@ -716,6 +757,10 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
     if(med>=hi){medium.setCustomValidity('中聚集起始必须小于高聚集起始');medium.reportValidity();return null}
     text('highVal',hi);text('medVal',med);return{high:hi,medium:med}
   }
+  function readHeatBandwidth(){
+    const longest=Math.max(state.roi?.source?.width||state.mosaic?.width||900,state.roi?.source?.height||state.mosaic?.height||570);
+    return Math.max(32,Math.min(5000,Math.round(longest*Number(qs('#heatSmooth')?.value||.04))));
+  }
   async function calculateRisk({button=qs('#toResults'),navigate=true}={}){
     const thresholds=readRiskThresholds();
     if (!thresholds) return;
@@ -724,7 +769,7 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
       if(!detections.run_id)throw new Error('请先完成真实模型推理');
       if(detections.stats.pending)throw new Error(`还有 ${detections.stats.pending} 项待复核`);
       text('riskSyncStatus','正在按新聚集指数分界重算热力图…');
-      const resource=await api.post(`/tasks/${state.taskId}/risk-runs`,{inference_run_id:detections.run_id,review_snapshot_version:detections.review_snapshot_version,method:'kde',bandwidth_px:180,resolution_px:32,medium_threshold:thresholds.medium,high_threshold:thresholds.high},{'Idempotency-Key':idempotency('risk')});
+      const resource=await api.post(`/tasks/${state.taskId}/risk-runs`,{inference_run_id:detections.run_id,review_snapshot_version:detections.review_snapshot_version,method:'kde',bandwidth_px:readHeatBandwidth(),scope:qs('#heatScope')?.value||'mosaic',resolution_px:32,medium_threshold:thresholds.medium,high_threshold:thresholds.high},{'Idempotency-Key':idempotency('risk')});
       await waitForJob(api,resource);state.risk=await api.get(`/tasks/${state.taskId}/results`);state.decision=null;resetDecisionPanel();renderRisk(state.risk);if(navigate)goStep(6);toast(`聚集指数分界 ${thresholds.medium} / ${thresholds.high} 已应用，热力图已重算`)
     });
   }
@@ -778,6 +823,9 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
   }
   function applyResultView() {
     const boxes = state.resultView === 'boxes';
+    const pureHeat = !boxes && qs('#heatDisplayMode')?.value === 'surface';
+    qs('#heatMosaicPreview')?.style.setProperty('visibility', pureHeat ? 'hidden' : 'visible');
+    qs('#densityPreviewImage')?.setAttribute('opacity',pureHeat?'1':'.85');
     qs('[data-stage="6"] .heat-layout')?.classList.toggle('detection-view', boxes);
     const explanation=qs('#hotspotMapHelp');if(explanation)explanation.style.display=boxes?'none':'';
     for (const id of ['heatLayer','contourLayer','densityPreviewImage','riskSyncStatus','riskRecalculate']) {
@@ -799,7 +847,7 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
       button.setAttribute('aria-pressed',String(active));
       button.classList.toggle('primary',active);
     }
-    const copy=qs('[data-stage="6"]>.card .toolbar .toolbar-copy');
+    const copy=qs('[data-stage="6"]>.stage-scroll-body>.card .toolbar .toolbar-copy');
     if(copy)copy.textContent=boxes?'完整拼接图 · 保留目标 · 类别与置信度':'实景拼接底图 · 相对聚集颜色 · 重点检查区域边界';
     qs('#detectionViewStatus')?.style.setProperty('display',boxes?'':'none');
   }
@@ -851,7 +899,7 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
     applyResultView();
   };
   function installRiskAndDecisionControls(){
-    const toolbar=qs('[data-stage="6"]>.card .toolbar'),copy=toolbar?.querySelector('.toolbar-copy');
+    const toolbar=qs('[data-stage="6"]>.stage-scroll-body>.card .toolbar'),copy=toolbar?.querySelector('.toolbar-copy');
     const baseStatus=toolbar?.querySelector('.status-line span');
     if(baseStatus){baseStatus.id='heatBaseStatus';baseStatus.textContent='实景拼接底图 · 等待加载'}
     const hotMetric=qs('#hotCount')?.closest('.metric');
@@ -887,6 +935,13 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
       heatLayout.insertAdjacentElement('afterend',help);
     }
     const high=qs('#highRange'),medium=qs('#medRange');
+    if(!qs('#heatSmooth')){
+      const controls=document.createElement('div');controls.className='field';controls.style.marginBottom='16px';
+      controls.innerHTML='<label for="heatSmooth">热力平滑范围</label><select class="input" id="heatSmooth"><option value=".015">精细 · 图幅的 1.5%</option><option value=".04" selected>区域 · 图幅的 4%</option><option value=".08">广域 · 图幅的 8%</option></select><label for="heatScope" style="margin-top:12px">热力分析范围</label><select class="input" id="heatScope"><option value="mosaic">整幅拼接图</option><option value="roi">仅检测范围</option></select><label for="heatDisplayMode" style="margin-top:12px">显示方式</label><select class="input" id="heatDisplayMode"><option value="overlay">热力叠加实景</option><option value="surface">纯热力图</option></select><p class="footnote">颜色按已确认目标的空间密度计算；平滑范围决定每个目标对周围区域的影响距离。</p>';
+      high.closest('.field').insertAdjacentElement('beforebegin',controls);
+      for(const id of ['heatSmooth','heatScope'])qs('#'+id).onchange=()=>{text('riskSyncStatus','平滑参数已修改，正在重算');refreshRiskFromThresholds()};
+      qs('#heatDisplayMode').onchange=()=>applyResultView();
+    }
     const changed=()=>{clearTimeout(riskRefreshTimer);high.setCustomValidity('');medium.setCustomValidity('');text('riskSyncStatus','分界值已修改，按回车或离开输入框后重算')};
     const committed=()=>{clearTimeout(riskRefreshTimer);riskRefreshTimer=setTimeout(()=>refreshRiskFromThresholds(),250)};
     high.oninput=changed;medium.oninput=changed;high.onchange=committed;medium.onchange=committed;
@@ -914,6 +969,11 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
     explanation.textContent=`“重点检查区域”是目标聚集指数达到 ${medium}、且彼此相连的范围。本次为 ${count} 处${count===1?'，表示所有达到分界的范围连成一个区域':''}。系统按指数从高到低编号为 H01、H02……；白色虚线是近似外包边界，不是目标框、屋顶或行政边界。该指数把本任务 KDE 峰值归一为 100，只用于任务内定位和分级，不是疾病概率、布雷图指数，也不能跨任务直接比较。`;
   }
   function renderRisk(risk){
+    if(risk.artifacts?.density_algorithm_version==='gaussian-grid-v6'){
+      if(qs('#heatScope'))qs('#heatScope').value=risk.artifacts.density_scope||'mosaic';
+      const smooth=qs('#heatSmooth'),longest=Math.max(state.roi?.source?.width||900,state.roi?.source?.height||570);
+      if(smooth){const ratio=Number(risk.artifacts.density_bandwidth_px)/longest;smooth.value=[...smooth.options].reduce((a,b)=>Math.abs(Number(a.value)-ratio)<Math.abs(Number(b.value)-ratio)?a:b).value;}
+    }
     const summary=risk.summary||{};
     text('acceptedCount',formatCount(summary.accepted_target_count));
     text('acceptedNote',state.detections?.stats?`排除 ${state.detections.stats.rejected} · 待复核 ${state.detections.stats.pending}`:'当前有效结果');
@@ -935,8 +995,15 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
     }
     const {density}=ensureHeatImages();const densityId=risk.artifacts?.density_preview_id;
     const transparentDensity=risk.artifacts?.density_render_mode==='transparent_overlay';
-    if(density&&densityId&&transparentDensity){setSvgImageHref(density,artifactUrl(densityId));density.style.display=''}
-    else if(density){clearSvgImageHref(density);density.style.display='none'}
+    let overlayStatus=qs('#heatOverlayStatus');
+    if(!overlayStatus){overlayStatus=document.createElement('span');overlayStatus.id='heatOverlayStatus';overlayStatus.className='quiet';overlayStatus.setAttribute('role','status');qs('#heatBaseStatus')?.parentElement?.insertAdjacentElement('afterend',overlayStatus)}
+    if(density&&densityId&&transparentDensity){
+      text('heatOverlayStatus','热力层 · 正在加载');
+      density.onload=()=>text('heatOverlayStatus','热力层 · 已加载');
+      density.onerror=()=>text('heatOverlayStatus','热力层加载失败，请点击“按当前阈值重算”');
+      setSvgImageHref(density,artifactUrl(densityId));density.style.display='';
+    }
+    else if(density){clearSvgImageHref(density);density.style.display='none';text('heatOverlayStatus','热力层未生成，请按当前阈值重算')}
     const width=state.roi?.source?.width||1,height=state.roi?.source?.height||1;
     for(const [index,hotspot] of risk.hotspots.entries()){
       const points=hotspot.geometry.coordinates?.[0]||[],scaled=points.map(([x,y])=>[x/width*900,y/height*570]);if(!scaled.length)continue;
@@ -957,7 +1024,7 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
     setReviewControls();
     const resultButton=qs('#toResults');if(resultButton){resultButton.disabled=false;resultButton.textContent='查看真实结果热力图 →'}
     const decisionButton=qs('#generateAi');if(decisionButton)decisionButton.disabled=!risk.run_id;
-    text('riskSyncStatus',`已应用聚集指数分界 ${risk.thresholds.medium} / ${risk.thresholds.high}`);renderDecisionEvidence();renderDecisionMode();
+    text('riskSyncStatus',`已应用分界 ${risk.thresholds.medium} / ${risk.thresholds.high} · 平滑半径 ${risk.artifacts?.density_bandwidth_px||180} px`);renderDecisionEvidence();renderDecisionMode();
     applyResultView();if(state.resultView==='boxes')void renderDetectionBoxes();
   }
 

@@ -15,7 +15,7 @@ from app.repositories.task_repository import TaskRepository
 from app.repositories.roi_repository import ROIRepository
 from app.repositories.inference_repository import InferenceRepository
 from app.services.review_service import detection_to_read
-from app.services.geometry_service import native_to_svg
+from app.services.geometry_service import native_to_svg, roi_payload
 from app.services.task_service import task_progress
 
 
@@ -107,10 +107,10 @@ class DashboardService:
                             source_width=roi_version.source_width,
                             source_height=roi_version.source_height,
                         )
-                        for x, y in json.loads(item.polygon_json)
+                        for x, y in roi_payload(item.polygon_json)["polygon"]
                     ]
                     legacy_rois.append(
-                        {"id": item.code, "visible": item.visible, "points": points}
+                        {"id": item.code, "visible": item.visible, "points": points, "operation": roi_payload(item.polygon_json).get("operation", "include")}
                     )
 
         completed_target_count = 0

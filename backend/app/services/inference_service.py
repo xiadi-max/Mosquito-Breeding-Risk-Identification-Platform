@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.geometry_service import effective_roi_polygons
+
 import json
 from typing import Any
 from uuid import uuid4
@@ -25,7 +27,6 @@ from app.repositories.grid_repository import GridRepository
 from app.repositories.inference_repository import InferenceRepository
 from app.repositories.job_repository import JobRepository
 from app.repositories.roi_repository import ROIRepository
-from app.services.geometry_service import validate_polygon
 from app.services.roi_inference import box_within_roi, mask_tile_to_roi
 from app.services.detection_geometry import MappedPrediction, class_aware_nms, tile_box_to_mosaic
 from app.services.job_service import JobService, job_resource
@@ -163,10 +164,7 @@ class InferenceJobExecutor:
             roi_version = ROIRepository(session).by_version(job.task_id, grid.roi_version.version)
             if roi_version is None or not roi_version.is_current:
                 raise JobExecutionError("INFERENCE_INPUT_STALE", "检测范围已失效，请重新生成网格。")
-            polygons = [
-                validate_polygon(json.loads(item.polygon_json), roi_version.source_width, roi_version.source_height).geometry
-                for item in roi_version.rois if item.visible
-            ]
+            polygons = effective_roi_polygons(roi_version.rois, roi_version.source_width, roi_version.source_height)
             if not polygons:
                 raise JobExecutionError("INFERENCE_INPUT_STALE", "缺少有效检测范围，请重新保存 ROI。")
             roi_geometry = unary_union(polygons)
@@ -181,25 +179,44 @@ class InferenceJobExecutor:
         except DetectorError as exc:
             raise JobExecutionError(exc.code, exc.detail, retryable=exc.retryable) from exc
         self._progress(job_id, worker_id, 20, "load_tiles", "正在从拼接图读取网格")
-        inputs: list[ImageInput] = []
+        raw = []
+        batch_size = self.settings.inference_batch_size
+        params = DetectParams(min_confidence=snapshot["thresholds"]["infer_min_confidence"], input_size=model.input_size)
         with Image.open(mosaic_path) as opened:
-            mosaic = opened.convert("RGB")
-            for tile in tiles:
-                crop = mosaic.crop((tile.source_x1, tile.source_y1, tile.source_x2, tile.source_y2))
-                canvas = Image.new("RGB", (grid.tile_size, grid.tile_size), (0, 0, 0))
-                canvas.paste(crop, (tile.pad_left, tile.pad_top))
-                crop.close()
-                transform = json.loads(tile.tile_to_mosaic_json)
-                mask_tile_to_roi(canvas, roi_geometry, transform["offset_x"], transform["offset_y"])
-                inputs.append(ImageInput(tile_id=tile.id, tile_code=tile.code, image=canvas))
-        self._progress(job_id, worker_id, 40, "detect", "正在执行目标检测")
-        try:
-            raw = detector.predict(inputs, DetectParams(min_confidence=snapshot["thresholds"]["infer_min_confidence"], input_size=model.input_size))
-        except DetectorError as exc:
-            raise JobExecutionError(exc.code, exc.detail, retryable=exc.retryable) from exc
-        finally:
-            for item in inputs:
-                item.image.close()
+            # RGB JPEGs need no second full-size RGB buffer.
+            mosaic = opened if opened.mode == "RGB" else opened.convert("RGB")
+            try:
+                for start in range(0, len(tiles), batch_size):
+                    with self.factory() as session:
+                        if JobService(session, self.settings).cancellation_requested(job_id):
+                            raise JobCanceled("推理作业已取消")
+                    inputs: list[ImageInput] = []
+                    try:
+                        for tile in tiles[start:start + batch_size]:
+                            crop = mosaic.crop((tile.source_x1, tile.source_y1, tile.source_x2, tile.source_y2))
+                            canvas = Image.new("RGB", (grid.tile_size, grid.tile_size), (0, 0, 0))
+                            try:
+                                canvas.paste(crop, (tile.pad_left, tile.pad_top))
+                                transform = json.loads(tile.tile_to_mosaic_json)
+                                mask_tile_to_roi(canvas, roi_geometry, transform["offset_x"], transform["offset_y"])
+                            except Exception:
+                                canvas.close()
+                                raise
+                            finally:
+                                crop.close()
+                            inputs.append(ImageInput(tile_id=tile.id, tile_code=tile.code, image=canvas))
+                        self._progress(job_id, worker_id, 20 + round(40 * start / len(tiles)), "detect", f"正在识别网格 {start + 1}–{min(start + batch_size, len(tiles))} / {len(tiles)}")
+                        raw.extend(detector.predict(inputs, params))
+                        done = min(start + batch_size, len(tiles))
+                        self._progress(job_id, worker_id, 20 + round(40 * done / len(tiles)), "detect", f"已识别 {done} / {len(tiles)} 个网格")
+                    except DetectorError as exc:
+                        raise JobExecutionError(exc.code, exc.detail, retryable=exc.retryable) from exc
+                    finally:
+                        for item in inputs:
+                            item.image.close()
+            finally:
+                if mosaic is not opened:
+                    mosaic.close()
         tile_map = {tile.id: tile for tile in tiles}
         mapped: list[MappedPrediction] = []
         for item in raw:
@@ -224,6 +241,7 @@ class InferenceJobExecutor:
         result = self._persist(
             job_id, worker_id, snapshot, retained, raw_path, crop_specs
         )
+        result.update(processed_tile_count=len(tiles), total_tile_count=len(tiles))
         self._progress(job_id, worker_id, 95, "review_queue", "已生成待复核队列")
         with self.factory() as session:
             JobService(session, self.settings).succeed(job_id, worker_id, result)
@@ -252,7 +270,7 @@ class InferenceJobExecutor:
         directory.mkdir(parents=True, exist_ok=True)
         specs: list[dict[str, Any]] = []
         with Image.open(mosaic_path) as opened:
-            mosaic = opened.convert("RGB")
+            mosaic = opened if opened.mode == "RGB" else opened.convert("RGB")
             for index, item in enumerate(retained, 1):
                 x1, y1, x2, y2 = item.mosaic_box
                 margin = max(8, int(max(x2 - x1, y2 - y1) * 0.15))
@@ -277,6 +295,8 @@ class InferenceJobExecutor:
                     }
                 )
                 crop.close()
+            if mosaic is not opened:
+                mosaic.close()
         return specs
 
     def _persist(

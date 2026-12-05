@@ -15,6 +15,8 @@ from app.repositories.m5_repository import M5Repository
 from app.services.job_service import JobService
 from app.services.mosaic_service import JobCanceled, JobExecutionError, _file_metadata
 from app.services.risk_algorithm import RiskPoint, analyze
+from app.services.geometry_service import effective_roi_polygons
+from shapely.ops import unary_union
 from app.services.workflow_service import WorkflowService
 
 
@@ -54,7 +56,10 @@ class RiskService:
             artifacts={
                 "mosaic_artifact_id":mosaic.id,
                 "density_preview_id":risk.density_artifact_id,
-                "density_render_mode":"transparent_overlay" if risk.algorithm_version in {"gaussian-grid-v2","gaussian-grid-v3"} else None,
+                "density_bandwidth_px":str(risk.bandwidth_px),
+                "density_scope":stats.get("density_scope","roi"),
+                "density_algorithm_version":risk.algorithm_version,
+                "density_render_mode":"transparent_overlay" if risk.algorithm_version in {"gaussian-grid-v2","gaussian-grid-v3","gaussian-grid-v4","gaussian-grid-v5","gaussian-grid-v6"} else None,
             },
         )
 
@@ -71,11 +76,12 @@ class RiskJobExecutor:
             pending=s.execute(select(func.count(Detection.id)).where(Detection.inference_run_id==run.id,Detection.effective_state=="pending")).scalar_one()
             if pending:raise JobExecutionError("PENDING_REVIEWS","仍有待复核结果。")
             width=run.grid_plan.mosaic_artifact.width;height=run.grid_plan.mosaic_artifact.height;task_id=job.task_id
+            domain=unary_union(effective_roi_polygons(run.grid_plan.roi_version.rois,width,height)) if snapshot.get("scope","roi")=="roi" else None
         self._p(job_id,worker_id,15,"load_effective_detections","已读取有效检测结果")
-        specs,image,peak=analyze([RiskPoint(d.center_x,d.center_y,d.class_name) for d in detections],width,height,snapshot["bandwidth_px"],snapshot["resolution_px"],snapshot["medium_threshold"],snapshot["high_threshold"])
+        specs,image,peak=analyze([RiskPoint(d.center_x,d.center_y,d.class_name) for d in detections],width,height,snapshot["bandwidth_px"],snapshot["resolution_px"],snapshot["medium_threshold"],snapshot["high_threshold"],domain=domain)
         specs=sorted(specs,key=lambda h:(-h.clustering_index,h.centroid_y,h.centroid_x))
         self._p(job_id,worker_id,70,"contours","已生成密度图和热点边界")
-        directory=resolve_storage_path(self.settings.resolved_storage_root,f"tasks/{task_id}/risk/{job_id}");directory.mkdir(parents=True,exist_ok=True);path=directory/"density.png";image.save(path,"PNG");image.close();sha,size=_file_metadata(path);artifact_id=str(uuid4());risk_id=str(uuid4())
+        directory=resolve_storage_path(self.settings.resolved_storage_root,f"tasks/{task_id}/risk/{job_id}");directory.mkdir(parents=True,exist_ok=True);path=directory/"density.png";preview_width,preview_height=image.size;image.save(path,"PNG");image.close();sha,size=_file_metadata(path);artifact_id=str(uuid4());risk_id=str(uuid4())
         categories=[{"name":name,"count":count} for name,count in Counter(d.class_name for d in detections).most_common()]
         summary={"accepted_target_count":len(detections),"pending_review_count":0,"hotspot_count":len(specs),"reason":None if detections else "NO_ACCEPTED_DETECTIONS"}
         with self.factory() as s:
@@ -83,8 +89,8 @@ class RiskJobExecutor:
             if job is None or job.worker_id!=worker_id:raise JobExecutionError("JOB_OWNERSHIP_LOST","提交风险结果前失去租约。")
             s.execute(update(RiskRun).where(RiskRun.task_id==task_id,RiskRun.status=="current").values(status="stale"));WorkflowService(s).invalidate_from_risk(task_id)
             s.execute(update(Artifact).where(Artifact.task_id==task_id,Artifact.kind==ArtifactKind.DENSITY_PREVIEW.value,Artifact.is_current.is_(True)).values(is_current=False))
-            s.add(Artifact(id=artifact_id,task_id=task_id,job_id=job_id,kind=ArtifactKind.DENSITY_PREVIEW.value,relative_path=path.relative_to(self.settings.resolved_storage_root).as_posix(),sha256=sha,size_bytes=size,mime_type="image/png",width=width,height=height,metadata_json=canonical_json({"algorithm":"gaussian-grid-v3","render_mode":"transparent_overlay","peak":peak,"metric":"relative_kde_clustering_index","normalization":"current_run_peak"}),is_current=True,created_at=utc_now()))
-            risk=RiskRun(id=risk_id,task_id=task_id,inference_run_id=snapshot["inference_run_id"],job_id=job_id,density_artifact_id=artifact_id,review_snapshot_version=snapshot["review_snapshot_version"],method="kde",bandwidth_px=snapshot["bandwidth_px"],resolution_px=snapshot["resolution_px"],medium_threshold=snapshot["medium_threshold"],high_threshold=snapshot["high_threshold"],accepted_detection_count=len(detections),input_fingerprint=job.input_fingerprint,status="current",stats_json=canonical_json({"summary":summary,"categories":categories}),algorithm_version="gaussian-grid-v3",created_at=utc_now());s.add(risk)
+            s.add(Artifact(id=artifact_id,task_id=task_id,job_id=job_id,kind=ArtifactKind.DENSITY_PREVIEW.value,relative_path=path.relative_to(self.settings.resolved_storage_root).as_posix(),sha256=sha,size_bytes=size,mime_type="image/png",width=preview_width,height=preview_height,metadata_json=canonical_json({"algorithm":"gaussian-grid-v6","render_mode":"transparent_overlay","peak":peak,"metric":"relative_kde_clustering_index","normalization":"current_run_peak"}),is_current=True,created_at=utc_now()))
+            risk=RiskRun(id=risk_id,task_id=task_id,inference_run_id=snapshot["inference_run_id"],job_id=job_id,density_artifact_id=artifact_id,review_snapshot_version=snapshot["review_snapshot_version"],method="kde",bandwidth_px=snapshot["bandwidth_px"],resolution_px=snapshot["resolution_px"],medium_threshold=snapshot["medium_threshold"],high_threshold=snapshot["high_threshold"],accepted_detection_count=len(detections),input_fingerprint=job.input_fingerprint,status="current",stats_json=canonical_json({"summary":summary,"categories":categories,"density_scope":snapshot.get("scope","roi")}),algorithm_version="gaussian-grid-v6",created_at=utc_now());s.add(risk)
             for i,h in enumerate(specs,1):
                 s.add(Hotspot(id=str(uuid4()),risk_run=risk,code=f"H{i:02d}",name=f"{describe_mosaic_location(h.centroid_x,h.centroid_y,width,height)}重点检查区域",clustering_index=h.clustering_index,clustering_level=h.clustering_level,target_count=h.target_count,dominant_category=h.dominant_category,polygon_pixel_json=canonical_json(h.polygon),centroid_x=h.centroid_x,centroid_y=h.centroid_y,area_px2=h.area_px2))
             s.execute(update(Task).where(Task.id==task_id).values(version=Task.version+1,updated_at=utc_now()));s.flush();JobService(s,self.settings).succeed(job_id,worker_id,{"risk_run_id":risk_id,"density_artifact_id":artifact_id,"summary":summary})

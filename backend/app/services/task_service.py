@@ -4,7 +4,7 @@ import shutil
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import update
+from sqlalchemy import update, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
@@ -12,7 +12,7 @@ from app.core.pagination import decode_cursor, encode_cursor
 from app.core.security import resolve_storage_path
 from app.core.time import ensure_utc, utc_now
 from app.domain.enums import TaskState
-from app.domain.models import Task
+from app.domain.models import Task, Artifact
 from app.domain.task_schemas import TaskCreate, TaskDetail, TaskList, TaskRead, TaskUpdate
 from app.repositories.task_repository import TaskRepository
 from app.repositories.job_repository import JobRepository
@@ -377,9 +377,19 @@ class TaskService:
             has_current_decision,
             has_ready_report,
         )
+        artifacts = {"original_image_count": image_count}
+        current_artifacts = self.session.scalars(select(Artifact).where(
+            Artifact.task_id == task.id, Artifact.is_current.is_(True),
+            Artifact.deleted_at.is_(None), Artifact.kind.in_(["mosaic", "mosaic_preview"]),
+        ).order_by(Artifact.created_at)).all()
+        for artifact in current_artifacts:
+            if artifact.kind == "mosaic":
+                artifacts.update(mosaic_artifact_id=artifact.id, width=artifact.width, height=artifact.height)
+            else:
+                artifacts["preview_artifact_id"] = artifact.id
         return TaskDetail(
             **base.model_dump(),
-            artifacts={"original_image_count": image_count},
+            artifacts=artifacts,
             links={
                 "self": f"/api/v1/tasks/{task.id}",
                 "images": f"/api/v1/tasks/{task.id}/images",

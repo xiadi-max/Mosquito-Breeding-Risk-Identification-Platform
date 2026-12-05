@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     api_port: int = Field(default=8000, ge=1, le=65535)
     database_url: str = "sqlite:///./data/mosquito_mapper.sqlite3"
     storage_root: Path = Path("./data/artifacts")
+    pdf_font_path: Path | None = None
     log_level: str = "INFO"
     cors_origins: str = "http://127.0.0.1:8000,http://localhost:8000"
 
@@ -37,6 +38,7 @@ class Settings(BaseSettings):
     max_image_pixels: int = Field(default=600_000_000, ge=1)
 
     job_poll_interval: float = Field(default=1.0, gt=0, le=60)
+    inference_batch_size: int = Field(default=4, ge=1, le=32)
     job_lease_seconds: int = Field(default=60, ge=15, le=3600)
     job_max_retries: int = Field(default=3, ge=1, le=100)
     mosaic_job_timeout_seconds: int = Field(default=14_400, ge=30, le=172_800)

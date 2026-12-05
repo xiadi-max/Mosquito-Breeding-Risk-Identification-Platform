@@ -10,6 +10,7 @@ class RiskRunCreate(StrictSchema):
     inference_run_id: str
     review_snapshot_version: int = Field(ge=0)
     method: Literal["kde"] = "kde"
+    scope: Literal["mosaic", "roi"] = "mosaic"
     bandwidth_px: float = Field(default=180, gt=0, le=5000)
     resolution_px: int = Field(default=32, ge=8, le=512)
     medium_threshold: int = Field(default=40, ge=0, le=99)

@@ -15,6 +15,27 @@ from app.core.fingerprint import fingerprint
 Point = tuple[float, float]
 
 
+def roi_payload(raw: str) -> dict:
+    """Read legacy rings and operation-aware rings without a database migration."""
+    import json
+    value = json.loads(raw)
+    return value if isinstance(value, dict) else {"polygon": value, "operation": "include"}
+
+
+def effective_roi_polygons(items, width: int, height: int) -> list:
+    included, excluded = [], []
+    for item in items:
+        if not item.visible:
+            continue
+        value = roi_payload(item.polygon_json)
+        geometry = validate_polygon(value["polygon"], width, height).geometry
+        (excluded if value.get("operation") == "exclude" else included).append(geometry)
+    effective = unary_union(included).difference(unary_union(excluded))
+    if effective.is_empty:
+        return []
+    return [effective]
+
+
 @dataclass(frozen=True, slots=True)
 class ValidatedPolygon:
     points: list[Point]

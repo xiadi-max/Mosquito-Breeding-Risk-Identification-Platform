@@ -27,9 +27,9 @@ from app.repositories.job_repository import JobRepository
 from app.repositories.roi_repository import ROIRepository
 from app.services.geometry_service import (
     GridTileSpec,
+    effective_roi_polygons,
     build_grid,
     grid_fingerprint,
-    validate_polygon,
 )
 from app.services.job_service import JobService, job_resource
 from app.services.mosaic_service import JobCanceled, JobExecutionError
@@ -72,15 +72,7 @@ class GridService:
                 title="拼接图或 ROI 已失效",
                 detail="当前 ROI 不再绑定有效拼接图，请重新保存 ROI。",
             )
-        polygons = [
-            validate_polygon(
-                json.loads(item.polygon_json),
-                roi_version.source_width,
-                roi_version.source_height,
-            ).geometry
-            for item in roi_version.rois
-            if item.visible
-        ]
+        polygons = effective_roi_polygons(roi_version.rois, roi_version.source_width, roi_version.source_height)
         tiles, step = build_grid(
             polygons,
             source_width=roi_version.source_width,

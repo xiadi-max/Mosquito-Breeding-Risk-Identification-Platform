@@ -1,5 +1,5 @@
 from __future__ import annotations
-import csv, io, json, zipfile
+import csv, io, json, zipfile, hashlib
 from collections import Counter
 from math import hypot
 from pathlib import Path
@@ -136,15 +136,35 @@ class ExportJobExecutor:
         wb.close()
 
     def _font_path(self):
-        candidates=[Path(r"C:\Windows\Fonts\msyh.ttc"),Path(r"C:\Windows\Fonts\simsun.ttc"),Path(r"C:\Windows\Fonts\simhei.ttf")]
-        for path in candidates:
-            if path.is_file():return path
-        raise JobExecutionError("PDF_FONT_NOT_CONFIGURED","未找到可嵌入的中文字体。")
+        if getattr(self,"_selected_font_path",None):return self._selected_font_path
+        bundled=Path(__file__).resolve().parents[2]/"assets"/"fonts"
+        configured=self.settings.pdf_font_path
+        candidates=[configured] if configured else [
+            bundled/"NotoSansSC-Regular.ttf",bundled/"wqy-zenhei.ttc",
+            Path("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
+            Path("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"),
+            Path("/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc"),
+            Path("/usr/share/fonts/truetype/arphic/uming.ttc"),
+            Path(r"C:\Windows\Fonts\msyh.ttc"),Path(r"C:\Windows\Fonts\simsun.ttc"),Path(r"C:\Windows\Fonts\simhei.ttf"),
+        ]
+        for candidate in candidates:
+            path=Path(candidate)
+            if not path.is_file():continue
+            try:
+                font=TTFont("ChineseFontProbe",str(path))
+                if not all(font.face.charToGlyph.get(ord(char),0) for char in "中文报告"):continue
+                ImageFont.truetype(str(path),16)
+            except Exception:
+                continue
+            self._selected_font_path=path
+            return path
+        raise JobExecutionError("PDF_FONT_NOT_CONFIGURED","未找到可嵌入的中文字体。Ubuntu 请安装 fonts-wqy-zenhei；或通过 PDF_FONT_PATH 指定可用的中文 TTF/TTC 字体文件。")
 
     def _font(self):
-        font_name="M5Chinese"
+        path=self._font_path()
+        font_name="M5Chinese-"+hashlib.sha256(str(path).encode()).hexdigest()[:12]
         if font_name not in pdfmetrics.getRegisteredFontNames():
-            pdfmetrics.registerFont(TTFont(font_name,str(self._font_path())))
+            pdfmetrics.registerFont(TTFont(font_name,str(path)))
             pdfmetrics.registerFontFamily(font_name,normal=font_name,bold=font_name,italic=font_name,boldItalic=font_name)
         return font_name
 
@@ -161,12 +181,18 @@ class ExportJobExecutor:
         mosaic_path=Path(data["map"]["mosaic_path"])
         density_path=Path(data["map"]["density_path"]) if data["map"].get("density_path") else None
         if not mosaic_path.is_file():raise JobExecutionError("PDF_MAP_SOURCE_MISSING","报告缺少拼接底图，无法生成区域定位图。")
-        with PILImage.open(mosaic_path) as source:
-            source=ImageOps.exif_transpose(source).convert("RGBA")
-            original_width,original_height=source.size
+        with PILImage.open(mosaic_path) as opened:
+            original_width,original_height=opened.size
             scale=min(1.0,1800/max(1,original_width),1200/max(1,original_height))
             size=(max(1,round(original_width*scale)),max(1,round(original_height*scale)))
-            canvas=source.resize(size,PILImage.Resampling.LANCZOS) if source.size!=size else source.copy()
+            # JPEG decoder can downsample before allocating full-resolution pixels.
+            opened.draft("RGB",size)
+            source=ImageOps.exif_transpose(opened)
+            try:
+                source.thumbnail(size,PILImage.Resampling.LANCZOS)
+                canvas=source.convert("RGBA")
+            finally:
+                if source is not opened:source.close()
         if density_path and density_path.is_file():
             with PILImage.open(density_path) as density_source:
                 density=density_source.convert("RGBA").resize(canvas.size,PILImage.Resampling.BILINEAR)

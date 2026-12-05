@@ -16,6 +16,7 @@ class ROIInput(StrictSchema):
     id: str | None = None
     code: str = Field(min_length=1, max_length=40)
     visible: bool = True
+    operation: Literal["include", "exclude"] = "include"
     polygon: list[Point] = Field(min_length=3, max_length=10_000)
 
     @field_validator("polygon")
@@ -39,6 +40,7 @@ class ROIRead(StrictSchema):
     id: str
     code: str
     visible: bool
+    operation: Literal["include", "exclude"] = "include"
     polygon: list[Point]
     area_px2: float = Field(gt=0)
     area_m2: float | None = None

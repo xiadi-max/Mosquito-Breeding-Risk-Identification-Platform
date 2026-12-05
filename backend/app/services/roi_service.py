@@ -13,7 +13,7 @@ from app.domain.models import ROI, ROIVersion, Task
 from app.domain.roi_schemas import ROICollection, ROIRead, ROIReplace, ROISource
 from app.repositories.job_repository import JobRepository
 from app.repositories.roi_repository import ROIRepository
-from app.services.geometry_service import validate_polygon
+from app.services.geometry_service import validate_polygon, roi_payload
 from app.services.task_service import TaskService
 from app.services.workflow_service import WorkflowService
 
@@ -90,6 +90,7 @@ class ROIService:
                 {
                     "code": item.code,
                     "visible": item.visible,
+                    "operation": item.operation,
                     "polygon": polygon.points,
                 }
                 for item, polygon in validated
@@ -120,7 +121,7 @@ class ROIService:
                     roi_version=roi_version,
                     code=item.code,
                     visible=item.visible,
-                    polygon_json=json.dumps(polygon.points, separators=(",", ":")),
+                    polygon_json=json.dumps(polygon.points if item.operation == "include" else {"polygon": polygon.points, "operation": "exclude"}, separators=(",", ":")),
                     area_px2=polygon.area_px2,
                     created_at=now,
                 )
@@ -151,7 +152,8 @@ class ROIService:
                     id=item.id,
                     code=item.code,
                     visible=item.visible,
-                    polygon=json.loads(item.polygon_json),
+                    polygon=roi_payload(item.polygon_json)["polygon"],
+                    operation=roi_payload(item.polygon_json).get("operation", "include"),
                     area_px2=item.area_px2,
                     area_m2=item.area_m2,
                 )

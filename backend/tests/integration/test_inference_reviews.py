@@ -202,3 +202,28 @@ def test_inference_openapi_paths_are_registered(migrated_client):
     assert "/api/v1/tasks/{task_id}/detections" in paths
     assert "/api/v1/tasks/{task_id}/reviews" in paths
     assert "/api/v1/tasks/{task_id}/reviews/{detection_id}" in paths
+
+
+def test_inference_uses_bounded_batches_and_reports_counts(test_settings, migrated_client, monkeypatch):
+    from app.adapters.detection.fake import FakeDetector
+    test_settings.inference_batch_size = 1
+    task_id, grid_id = build_grid(migrated_client, test_settings)
+    calls, images = [], []
+    def predict(self, batch, params):
+        assert len(batch) <= 1
+        calls.append([item.tile_id for item in batch])
+        images.extend(item.image for item in batch)
+        return []
+    monkeypatch.setattr(FakeDetector, "predict", predict)
+    queued = migrated_client.post(f"/api/v1/tasks/{task_id}/inference-jobs", json={"grid_plan_id":grid_id,"provider":"fake"})
+    assert queued.status_code == 202
+    assert run_worker(once=True, settings=test_settings) == 0
+    job = migrated_client.get(queued.json()["links"]["self"]).json()["job"]
+    assert job["status"] == "succeeded", job
+    assert job["result"]["processed_tile_count"] == job["result"]["total_tile_count"] == len(calls)
+    assert len(calls) > 1
+    assert len({tile_id for batch in calls for tile_id in batch}) == len(calls)
+    import pytest
+    for image in images:
+        with pytest.raises(ValueError):
+            image.getpixel((0,0))
