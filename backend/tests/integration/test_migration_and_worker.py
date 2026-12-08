@@ -5,7 +5,8 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import inspect, select
 
-from app.core.db import create_db_engine, create_session_factory, get_schema_revision
+from app.core.db import create_db_engine, create_session_factory, get_schema_revision, get_worker_last_seen_at
+from app.core.time import ensure_utc
 from app.domain.models import WorkerHeartbeat
 from app.worker import run_worker
 
@@ -51,5 +52,6 @@ def test_worker_once_persists_heartbeat(test_settings) -> None:
             heartbeat = session.execute(select(WorkerHeartbeat)).scalar_one()
             assert heartbeat.status == "stopping"
             assert heartbeat.process_id > 0
+            assert get_worker_last_seen_at(engine) == ensure_utc(heartbeat.last_seen_at)
     finally:
         engine.dispose()

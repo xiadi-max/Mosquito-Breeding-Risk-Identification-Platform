@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import Engine, create_engine, event, text
@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
+from app.core.time import ensure_utc
 
 
 def create_db_engine(settings: Settings) -> Engine:
@@ -99,9 +100,9 @@ def get_worker_last_seen_at(engine: Engine) -> datetime | None:
     if value is None:
         return None
     if isinstance(value, datetime):
-        return value.replace(tzinfo=value.tzinfo or UTC)
+        return ensure_utc(value)
     parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    return parsed.astimezone(UTC)
+    return ensure_utc(parsed)
 
 
 def connection_info(connection: Connection) -> dict[str, str]:
