@@ -53,6 +53,9 @@ def test_frontend_scripts_have_no_fake_business_timers():
     assert "10万像素" not in integration
     assert "setAttributeNS(SVG_XLINK" in integration
     assert "knownMosaicArtifactId" in integration
+    assert "preview_artifact_id" in integration
+    assert "image.alt='本任务真实拼接图'" in integration
+    assert "聚集指数：本任务内相对强度" in integration
     assert "document.body.appendChild(badge)" not in integration
     assert "body.textContent=item.body" in integration
     assert "decision-rank" in integration
