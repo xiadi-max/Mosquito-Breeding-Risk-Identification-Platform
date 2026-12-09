@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import mimetypes
 import threading
 import time
@@ -29,6 +30,8 @@ TASK_STATUS = {
     40: "已完成",
     50: "已取消",
 }
+
+logger = logging.getLogger(__name__)
 
 
 def webodm_configuration_ready(settings: Any) -> bool:
@@ -208,7 +211,7 @@ class WebODMClient:
         matches = [item for item in self._items(response.json()) if item.get("name") == name]
         if not matches:
             return None
-        return max(matches, key=lambda item: int(item.get("id", 0)))
+        return max(matches, key=lambda item: str(item.get("created_at") or ""))
 
     def create_task(
         self,
@@ -217,10 +220,9 @@ class WebODMClient:
         *,
         name: str,
         orthophoto_resolution: float,
-    ) -> int:
+    ) -> str:
         options = [
             {"name": "orthophoto-resolution", "value": orthophoto_resolution},
-            {"name": "orthophoto-png", "value": True},
             {"name": "skip-3dmodel", "value": True},
             {"name": "auto-boundary", "value": True},
         ]
@@ -238,16 +240,16 @@ class WebODMClient:
                 retry_token=False,
             )
         self._expect_ok(response, "上传影像并创建 WebODM 任务")
-        return int(response.json()["id"])
+        return str(response.json()["id"])
 
-    def get_task(self, project_id: int, task_id: int) -> dict[str, Any]:
+    def get_task(self, project_id: int, task_id: str) -> dict[str, Any]:
         response = self._request(
             "GET", f"/api/projects/{project_id}/tasks/{task_id}/"
         )
         self._expect_ok(response, "查询 WebODM 任务状态")
         return response.json()
 
-    def cancel_task(self, project_id: int, task_id: int) -> None:
+    def cancel_task(self, project_id: int, task_id: str) -> None:
         response = self._request(
             "POST",
             f"/api/projects/{project_id}/tasks/{task_id}/cancel/",
@@ -255,7 +257,7 @@ class WebODMClient:
         self._expect_ok(response, "取消 WebODM 任务")
 
     def download_asset(
-        self, project_id: int, task_id: int, asset: str, output_path: Path
+        self, project_id: int, task_id: str, asset: str, output_path: Path
     ) -> Path:
         response = self._request(
             "GET",
@@ -296,7 +298,7 @@ def _save_jpeg(image: Image.Image, path: Path, *, max_side: int, quality: int) -
 
 
 def render_web_images(
-    png_path: Path,
+    source_path: Path,
     mosaic_path: Path,
     preview_path: Path,
     *,
@@ -308,7 +310,7 @@ def render_web_images(
     previous_limit = Image.MAX_IMAGE_PIXELS
     Image.MAX_IMAGE_PIXELS = None
     try:
-        with Image.open(png_path) as source:
+        with Image.open(source_path) as source:
             width, height = _save_jpeg(
                 source, mosaic_path, max_side=max_side, quality=quality
             )
@@ -380,7 +382,8 @@ class WebODMMosaicEngine:
             options.get("orthophoto_resolution") or self.orthophoto_resolution
         )
         project_id: int | None = None
-        task_id: int | None = None
+        task_id: str | None = None
+        phase = "连接 WebODM"
 
         try:
             progress(5, "webodm_connect", "正在连接外部 WebODM 服务")
@@ -392,8 +395,10 @@ class WebODMMosaicEngine:
                 verify_ssl=self.verify_ssl,
                 request_timeout_seconds=self.request_timeout_seconds,
             ) as client:
+                phase = "查询 WebODM 项目"
                 project_id = client.find_project(project_name)
                 if project_id is None:
+                    phase = "创建 WebODM 项目"
                     project_id = client.create_project(
                         project_name,
                         f"MosquitoMapper 任务 {local_task_id} 自动创建",
@@ -401,9 +406,11 @@ class WebODMMosaicEngine:
                 progress(12, "webodm_project", "WebODM 项目已就绪")
                 raise_if_canceled(is_canceled)
 
+                phase = "查询 WebODM 任务"
                 existing = client.find_task(project_id, task_name)
                 if existing is None:
                     progress(18, "webodm_upload", f"正在向 WebODM 上传 {len(sources)} 张影像")
+                    phase = "上传影像并创建 WebODM 任务"
                     task_id = client.create_task(
                         project_id,
                         sources,
@@ -411,8 +418,9 @@ class WebODMMosaicEngine:
                         orthophoto_resolution=orthophoto_resolution,
                     )
                 else:
-                    task_id = int(existing["id"])
+                    task_id = str(existing["id"])
 
+                phase = "查询 WebODM 处理进度"
                 progress(28, "webodm_queued", "影像已提交，等待 WebODM 处理")
                 while True:
                     if is_canceled():
@@ -443,7 +451,7 @@ class WebODMMosaicEngine:
                     time.sleep(self.poll_seconds)
 
                 assets = {str(item) for item in task.get("available_assets") or []}
-                required = {"orthophoto.tif", "orthophoto.png"}
+                required = {"orthophoto.tif"}
                 missing = sorted(required - assets)
                 if missing:
                     raise MosaicEngineError(
@@ -452,26 +460,22 @@ class WebODMMosaicEngine:
                     )
 
                 progress(82, "webodm_download", "正在下载 WebODM GeoTIFF 正射影像")
+                phase = "下载 WebODM GeoTIFF"
                 geotiff_path = client.download_asset(
                     project_id, task_id, "orthophoto.tif", work_directory / "orthophoto.tif"
                 )
                 raise_if_canceled(is_canceled)
-                progress(89, "webodm_download", "正在下载 WebODM 网页影像")
-                png_path = client.download_asset(
-                    project_id, task_id, "orthophoto.png", work_directory / "orthophoto.png"
-                )
-
             progress(94, "web_render", "正在生成平台拼接图与网页预览")
             mosaic_path = work_directory / "mosaic.jpg"
             preview_path = work_directory / "preview.jpg"
+            phase = "生成平台拼接图"
             width, height = render_web_images(
-                png_path,
+                geotiff_path,
                 mosaic_path,
                 preview_path,
                 max_side=self.jpeg_max_side,
                 quality=self.jpeg_quality,
             )
-            png_path.unlink(missing_ok=True)
             progress(98, "quality_check", "正在登记 WebODM 拼接产物")
             return MosaicResult(
                 mosaic_path=mosaic_path,
@@ -530,8 +534,9 @@ class WebODMMosaicEngine:
                 retryable=True,
             ) from exc
         except (OSError, ValueError) as exc:
+            logger.exception("WebODM mosaic failed during %s", phase)
             raise MosaicEngineError(
                 "WEBODM_RESULT_INVALID",
-                f"处理 WebODM 拼接产物失败：{type(exc).__name__}。",
+                f"{phase}失败：{type(exc).__name__}: {str(exc)[:240]}。",
                 retryable=False,
             ) from exc

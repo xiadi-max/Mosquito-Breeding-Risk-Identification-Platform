@@ -35,6 +35,23 @@ export function validateUploadFiles(files, mode) {
   return supported;
 }
 
+export function estimateMosaicSeconds(samples, progress, nowMs) {
+  if (samples.length < 2) return null;
+  const recent = samples.filter(sample => nowMs - sample.at <= 5 * 60 * 1000);
+  if (recent.length < 2 || nowMs - recent.at(-1).at > 2 * 60 * 1000) return null;
+  const first = recent[0], last = recent.at(-1);
+  const elapsed = (last.at - first.at) / 1000;
+  const advanced = last.progress - first.progress;
+  if (elapsed < 30 || advanced < 4 || progress >= 80) return null;
+  return Math.round((100 - progress) * elapsed / advanced);
+}
+
+function formatMosaicDuration(seconds) {
+  if (seconds < 60) return '不足 1 分钟';
+  const minutes = Math.ceil(seconds / 60);
+  return minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
+}
+
 export async function applyPendingReviews(api, taskId, action, onProgress = () => {}) {
   if (!['accept', 'reject'].includes(action)) throw new Error('无效的复核操作');
   const pending = [];
@@ -403,8 +420,19 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
     if (qs('#uploadMode')?.value === 'imported' && supported.length !== 1) throw new Error('请选择 1 张已拼接好的完整区域图像');
     if (!supported.length) throw new Error('请选择 JPG、JPEG 或 PNG 影像');
     const form = new FormData(); supported.forEach(file => form.append('files', file, file.name));
+    const progressBox = qs('#uploadProgressBox');
+    const progressBar = qs('#uploadProgress');
+    progressBox.hidden = false;
+    progressBar.value = 0;
+    text('uploadProgressPercent', '0%');
+    text('uploadProgressLabel', `正在上传 ${supported.length} 张影像`);
     await run(qs('#chooseFiles'), '正在上传…', async () => {
-      const result = await api.upload(`/tasks/${requireTask()}/images`, form);
+      const result = await api.upload(`/tasks/${requireTask()}/images`, form, (loaded, total) => {
+        const percent = Math.min(100, Math.round(loaded / total * 100));
+        progressBar.value = percent;
+        text('uploadProgressPercent', `${percent}%`);
+        text('uploadProgressLabel', percent === 100 ? '上传完成，服务器正在校验影像…' : `正在上传 ${supported.length} 张影像 · ${(loaded / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MB`);
+      });
       const listing = await api.get(`/tasks/${requireTask()}/images`);
       if (result.accepted.length) invalidateDerivedClientState();
       state.images = listing.items; renderImages(listing);
@@ -419,7 +447,8 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
         (rejectionDetails ? `；${rejectionDetails}` : '') +
         skippedDetails
       );
-    });
+      text('uploadProgressLabel', `服务器校验完成 · 新增 ${result.accepted.length} 张`);
+    }).catch(error => { text('uploadProgressLabel', `上传失败：${error.message}`); throw error; });
   }
 
   function renderImages(payload) {
@@ -487,9 +516,29 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
     await run(button,'正在拼接…',async()=>{
       const resolution=Number(qs('#orthophotoResolution')?.value);
       if (!Number.isFinite(resolution) || resolution < 0.1 || resolution > 100) throw new Error('目标地面分辨率请输入 0.1 到 100 厘米/像素');
-      const resource=await api.post(`/tasks/${requireTask()}/mosaic-jobs`,{provider:'auto',options:{orthophoto_resolution:resolution}},{'Idempotency-Key':idempotency('mosaic')});
-      const job=await waitForJob(api,resource,current=>{jobProgress(current,'stitchPct');text('stitchCanvasStatus',current.message||current.current_step)});
-      state.mosaic=job.result; await renderMosaicArtifact(job.result); text('stitchCanvasStatus','拼接图已生成'); qs('#toAnnot').disabled=false; toast('WebODM 拼接完成');
+      const samples=[];
+      let startedAt=Date.now(), lastProgress=-1;
+      const renderTiming=()=>{
+        const now=Date.now(), elapsed=Math.max(0,(now-startedAt)/1000);
+        const remaining=estimateMosaicSeconds(samples,lastProgress,now);
+        const stalled=samples.length && now-samples.at(-1).at>2*60*1000;
+        text('stitchTiming', `已运行 ${formatMosaicDuration(elapsed)} · ${remaining == null ? (stalled ? '近期进度未变化，暂无法估计剩余时间' : '正在采集进度，暂无法估计剩余时间') : `粗略预计剩余约 ${formatMosaicDuration(remaining)}`}`);
+      };
+      text('stitchTiming','正在提交拼接任务…');
+      let timer;
+      const tick=()=>{renderTiming();timer=setTimeout(tick,1000)};
+      timer=setTimeout(tick,1000);
+      try {
+        const resource=await api.post(`/tasks/${requireTask()}/mosaic-jobs`,{provider:'auto',options:{orthophoto_resolution:resolution}},{'Idempotency-Key':idempotency('mosaic')});
+        const job=await waitForJob(api,resource,current=>{
+          jobProgress(current,'stitchPct');text('stitchCanvasStatus',current.message||current.current_step);
+          if (current.started_at) startedAt=Date.parse(current.started_at);
+          if (current.progress>lastProgress) { lastProgress=current.progress; samples.push({progress:current.progress,at:Date.now()}); }
+          renderTiming();
+        });
+        state.mosaic=job.result; await renderMosaicArtifact(job.result); text('stitchCanvasStatus','拼接图已生成'); qs('#toAnnot').disabled=false; text('stitchTiming',`已完成 · 用时 ${formatMosaicDuration((Date.now()-startedAt)/1000)}`); toast('WebODM 拼接完成');
+      } catch (error) { text('stitchTiming',`拼接失败 · 已运行 ${formatMosaicDuration((Date.now()-startedAt)/1000)}`); throw error; }
+      finally { clearTimeout(timer); }
     });
   }
 

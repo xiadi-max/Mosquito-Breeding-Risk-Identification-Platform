@@ -7,7 +7,7 @@ import requests
 from PIL import Image
 
 from app.adapters.mosaic import create_mosaic_engine
-from app.adapters.mosaic.base import MosaicSource
+from app.adapters.mosaic.base import MosaicEngineError, MosaicSource
 from app.adapters.mosaic.webodm import (
     WebODMClient,
     WebODMMosaicEngine,
@@ -50,6 +50,16 @@ def test_webodm_resolution_is_validated_and_full_size_render_is_preserved(tmp_pa
         assert preview.width == 1600
 
 
+def test_webodm_renders_from_geotiff_without_png(tmp_path: Path) -> None:
+    source = tmp_path / "orthophoto.tif"
+    Image.new("RGB", (160, 90), (30, 80, 120)).save(source, format="TIFF")
+    width, height = render_web_images(source, tmp_path / "mosaic.jpg", tmp_path / "preview.jpg", max_side=0, quality=95)
+    assert (width, height) == (160, 90)
+    assert source.is_file()
+    with Image.open(tmp_path / "mosaic.jpg") as mosaic:
+        assert mosaic.size == (160, 90)
+
+
 def test_webodm_engine_submits_polls_downloads_and_renders(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -88,7 +98,7 @@ def test_webodm_engine_submits_polls_downloads_and_renders(
         def create_task(self, project_id, submitted, *, name, orthophoto_resolution):
             captured["resolution"] = orthophoto_resolution
             captured["source_count"] = len(submitted)
-            return 9
+            return "3194ecfe-7513-4ea5-8bb5-4e11eb4fa7de"
 
         def get_task(self, project_id, task_id):
             self.poll_count += 1
@@ -96,14 +106,11 @@ def test_webodm_engine_submits_polls_downloads_and_renders(
                 return {"status": 20, "running_progress": 0.5}
             return {
                 "status": 40,
-                "available_assets": ["orthophoto.tif", "orthophoto.png"],
+                "available_assets": ["orthophoto.tif"],
             }
 
         def download_asset(self, project_id, task_id, asset, output_path):
-            if asset.endswith(".png"):
-                Image.new("RGBA", (120, 90), (10, 40, 70, 255)).save(output_path)
-            else:
-                output_path.write_bytes(b"test-geotiff")
+            Image.new("RGB", (120, 90), (10, 40, 70)).save(output_path, format="TIFF")
             return output_path
 
         def cancel_task(self, project_id, task_id):
@@ -128,9 +135,9 @@ def test_webodm_engine_submits_polls_downloads_and_renders(
     assert result.mosaic_path.read_bytes().startswith(b"\xff\xd8\xff")
     assert result.preview_path.is_file()
     assert (result.width, result.height) == (120, 90)
-    assert result.extra_artifacts[0].path.read_bytes() == b"test-geotiff"
+    assert result.extra_artifacts[0].path.is_file()
     assert result.quality_summary["webodm_project_id"] == 7
-    assert result.quality_summary["webodm_task_id"] == 9
+    assert result.quality_summary["webodm_task_id"] == "3194ecfe-7513-4ea5-8bb5-4e11eb4fa7de"
     assert any(step == "webodm_processing" for _, step, _ in events)
 
 
@@ -138,6 +145,49 @@ def test_webodm_engine_requires_credentials() -> None:
     engine = create_mosaic_engine("webodm", _settings(webodm_password=""))
     with pytest.raises(Exception, match="地址、用户名或密码"):
         engine.validate()
+
+
+def test_webodm_upload_value_error_identifies_phase(tmp_path: Path, monkeypatch) -> None:
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def find_project(self, name):
+            return 7
+
+        def find_task(self, project_id, name):
+            return None
+
+        def create_task(self, *args, **kwargs):
+            raise ValueError("invalid test upload")
+
+    monkeypatch.setattr("app.adapters.mosaic.webodm.WebODMClient", FakeClient)
+    source = MosaicSource("1", tmp_path / "one.jpg", "1", False, "one.jpg")
+    engine = create_mosaic_engine("webodm", _settings())
+    with pytest.raises(MosaicEngineError, match="上传影像并创建 WebODM 任务失败：ValueError: invalid test upload"):
+        engine.run([source, source], tmp_path / "tasks" / "task" / "tmp" / "job", {}, lambda *_: None, lambda: False)
+
+
+def test_webodm_client_preserves_uuid_task_id(tmp_path: Path, monkeypatch) -> None:
+    source_path = tmp_path / "one.jpg"
+    source_path.write_bytes(b"image")
+    source = MosaicSource("1", source_path, "hash", False, "one.jpg")
+    client = WebODMClient("http://odm.example.test", "tester", "secret", verify_ssl=True, request_timeout_seconds=60)
+    response = requests.Response()
+    response.status_code = 201
+    response._content = b'{"id":"3194ecfe-7513-4ea5-8bb5-4e11eb4fa7de"}'
+    monkeypatch.setattr(client, "_request", lambda *args, **kwargs: response)
+    try:
+        task_id = client.create_task(7, [source], name="test", orthophoto_resolution=5)
+        assert task_id == "3194ecfe-7513-4ea5-8bb5-4e11eb4fa7de"
+    finally:
+        client.close()
 
 
 def test_webodm_gateway_error_has_recovery_guidance() -> None:

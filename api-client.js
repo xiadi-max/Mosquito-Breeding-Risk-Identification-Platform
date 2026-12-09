@@ -45,6 +45,38 @@ export async function apiFetch(path, options = {}) {
   }
 }
 
+export function uploadWithProgress(path, form, onProgress = () => {}) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    const requestId = typeof globalThis.crypto.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID()
+      : Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),
+        byte => byte.toString(16).padStart(2, '0')).join('');
+    request.open('POST', path);
+    request.timeout = 7200000;
+    request.setRequestHeader('Accept', 'application/json');
+    request.setRequestHeader('X-Request-ID', requestId);
+    request.upload.onprogress = event => {
+      if (event.lengthComputable) onProgress(event.loaded, event.total);
+    };
+    request.onload = () => {
+      let payload;
+      try { payload = JSON.parse(request.responseText); }
+      catch (_) { payload = null; }
+      if (request.status >= 200 && request.status < 300) {
+        if (payload === null) reject(new ApiProblem({detail:'服务器返回了无法解析的上传结果'}, request.status, requestId));
+        else resolve(payload);
+      } else {
+        reject(new ApiProblem(payload || {detail:`HTTP ${request.status}`}, request.status,
+          request.getResponseHeader('X-Request-ID') || requestId));
+      }
+    };
+    request.onerror = () => reject(new ApiProblem({detail:'上传连接中断，请检查网络后重试'}, 0, requestId));
+    request.ontimeout = () => reject(new ApiProblem({detail:'上传超时，请缩小批次后重试'}, 0, requestId));
+    request.send(form);
+  });
+}
+
 export function createApiClient(baseUrl = '/api/v1') {
   const call = (path, options) => apiFetch(`${baseUrl}${path}`, options);
   return {
@@ -53,7 +85,7 @@ export function createApiClient(baseUrl = '/api/v1') {
     put: (path, body, headers) => call(path, {method: 'PUT', body, headers}),
     patch: (path, body, headers) => call(path, {method: 'PATCH', body, headers}),
     delete: path => call(path, {method: 'DELETE'}),
-    upload: (path, form) => call(path, {method: 'POST', body: form, timeoutMs: 7200000}),
+    upload: (path, form, onProgress) => uploadWithProgress(`${baseUrl}${path}`, form, onProgress),
   };
 }
 
