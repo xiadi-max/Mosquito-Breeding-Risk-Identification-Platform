@@ -6,6 +6,15 @@ from app.worker import run_worker
 from tests.integration.test_m5_workflow import prepare_reviewed_inference, complete_job
 
 
+def test_context_upload_returns_editable_text_without_storing_attachment(test_settings, migrated_client):
+    task_id, _, _ = prepare_reviewed_inference(test_settings, migrated_client)
+    result = migrated_client.post(f'/api/v1/tasks/{task_id}/decision-context/parse',
+                                  files={'files': ('note.txt', 'H01 清理记录待核实'.encode(), 'text/plain')})
+    assert result.status_code == 200, result.text
+    assert result.json()['items'][0]['text'] == 'H01 清理记录待核实'
+    assert 'H01' not in migrated_client.get(f'/api/v1/tasks/{task_id}/decisions').text
+
+
 def test_ai_decision_is_generated_and_persisted_with_model_and_evidence(test_settings, migrated_client):
     task_id, run_id, review_version = prepare_reviewed_inference(test_settings, migrated_client)
     queued = migrated_client.post(f'/api/v1/tasks/{task_id}/risk-runs', json={
@@ -38,6 +47,7 @@ def test_ai_decision_is_generated_and_persisted_with_model_and_evidence(test_set
     decision = migrated_client.get(f'/api/v1/tasks/{task_id}/decisions').json()['items'][0]
     assert decision['id'] == job['result']['decision_version_id']
     assert decision['provider'] == {'name': 'openai_compatible', 'model': 'deepseek-flash'}
+    assert decision['evidence_weather']['relative_humidity_2m_mean'] == 79
     assert decision['priorities'][0]['heading'] == '现场核查'
     assert 'unit-secret' not in json.dumps(decision)
     version = migrated_client.get('/api/v1/version').json()

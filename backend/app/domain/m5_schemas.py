@@ -76,7 +76,7 @@ class DecisionEdit(DecisionContent):
 class DecisionRead(DecisionContent):
     id: str; task_id: str; risk_run_id: str; version: int; source: str
     parent_version_id: str | None; context: str | None; status: str
-    provider: dict; created_at: datetime
+    provider: dict; created_at: datetime; evidence_weather: dict | None = None
 
 
 class DecisionList(StrictSchema):

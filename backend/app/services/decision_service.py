@@ -73,7 +73,8 @@ def decision_read(item):
     content=DecisionContent.model_validate_json(item.content_json)
     if item.provider=="rules" and item.source=="generated" and item.prompt_template_version!="rules-v4":
         content=DecisionContent(title=content.title,priorities=_rule_priorities(item.risk_run,item.context_text),disclaimer=DISCLAIMER)
-    return DecisionRead(id=item.id,task_id=item.task_id,risk_run_id=item.risk_run_id,version=item.version,source=item.source,parent_version_id=item.parent_version_id,context=item.context_text,status=item.status,provider={"name":item.provider,"model":item.model},created_at=ensure_utc(item.created_at),**content.model_dump())
+    evidence=json.loads(item.evidence_snapshot_json or '{}')
+    return DecisionRead(id=item.id,task_id=item.task_id,risk_run_id=item.risk_run_id,version=item.version,source=item.source,parent_version_id=item.parent_version_id,context=item.context_text,status=item.status,provider={"name":item.provider,"model":item.model},created_at=ensure_utc(item.created_at),evidence_weather=evidence.get('weather'),**content.model_dump())
 
 
 class DecisionService:

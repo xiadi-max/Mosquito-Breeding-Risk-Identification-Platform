@@ -260,15 +260,15 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
 
   function resetDecisionPanel() {
     const evidence = qs('#decisionEvidence');
-    if (evidence) { evidence.replaceChildren(); const note = document.createElement('span'); note.textContent = '等待本任务的真实风险结果'; evidence.appendChild(note); }
+    if (evidence) { evidence.replaceChildren(); const note = document.createElement('div'); note.className='basis-fact'; note.textContent = '等待本任务的真实风险结果'; evidence.appendChild(note); }
     const article = qs('#suggestion');
     if (article) {
       article.replaceChildren(); article.contentEditable = 'false';
       const title = document.createElement('h3'); title.textContent = '尚未生成处置建议';
-      const note = document.createElement('p'); note.textContent = '完成真实风险分析后，点击左侧按钮生成本任务的建议。';
+      const note = document.createElement('p'); note.textContent = '完成真实风险分析后，点击“生成 DeepSeek 处置建议”。';
       article.append(title, note);
     }
-    const button = qs('#generateAi'); if (button) { button.disabled = true; button.textContent = '✦ 生成处置建议'; }
+    const button = qs('#generateAi'); if (button) { button.disabled = true; button.textContent = '✦ 生成 DeepSeek 处置建议'; }
     qs('#riskBasisExplanation')?.remove();
   }
 
@@ -304,7 +304,7 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
     text('decisionProviderBadge', rules ? 'RULES · REAL DATA' : `${label} · ${service?.model||'API'}`);
     text('decisionModeCopy', rules
       ? '当前使用离线规则引擎，建议只引用本任务的真实重点检查区域、类别和人工补充信息，不会伪装成大模型输出。'
-      : '点击生成时会向 AI 服务商发送本任务检测统计、聚集分析和现场补充文字，不发送原始图片。');
+      : '点击生成时会向 AI 服务商发送本任务检测统计、聚集分析和现场补充文字；仅在主动上传现场图片解析时发送该图片。');
     const button = qs('#generateAi'); if (button) button.textContent = `✦ ${state.decision?'重新生成':'生成'}${rules?'规则处置建议':label+' 处置建议'}`;
   }
 
@@ -998,26 +998,16 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
     high.oninput=changed;medium.oninput=changed;high.onchange=committed;medium.onchange=committed;
     for (const input of [high,medium]) input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();committed()}};
     applyResultView();
-    const generate=qs('#generateAi'),context=qs('#contextInput');
-    if(generate&&context){generate.style.marginTop='12px';context.parentElement.insertBefore(generate,context)}
   }
   function renderDecisionEvidence(){
     const evidence=qs('#decisionEvidence');if(!evidence)return;evidence.replaceChildren();
-    if(!state.risk?.run_id){const span=document.createElement('span');span.textContent='等待本任务的真实风险结果';evidence.appendChild(span);qs('#riskBasisExplanation')?.remove();return}
-    const createdAt=state.risk.created_at?new Date(state.risk.created_at).toLocaleString('zh-CN',{hour12:false}):'当前结果';
-    const values=[
-      `分析时间 ${createdAt}`,
-      `人工复核保留目标 ${state.risk.summary.accepted_target_count} 个`,
-      `重点检查区域 ${state.risk.hotspots.length} 处`,
-      `聚集指数分界 ${state.risk.thresholds.medium} / ${state.risk.thresholds.high}`,
-      ...state.risk.categories.slice(0,3).map(item=>`${displayCategory(item.name)} ${item.count} 个`),
-    ];
-    if(state.decision) values.push(`建议版本 ${state.decision.version}`);
-    for(const value of values){const span=document.createElement('span');span.textContent=value;evidence.appendChild(span)}
-    let explanation=qs('#riskBasisExplanation');
-    if(!explanation){explanation=document.createElement('div');explanation.id='riskBasisExplanation';explanation.className='risk-explanation';evidence.insertAdjacentElement('afterend',explanation)}
-    const count=state.risk.hotspots.length,medium=state.risk.thresholds.medium;
-    explanation.textContent=`“重点检查区域”是目标聚集指数达到 ${medium}、且彼此相连的范围。本次为 ${count} 处${count===1?'，表示所有达到分界的范围连成一个区域':''}。系统按指数从高到低编号为 H01、H02……；白色虚线是近似外包边界，不是目标框、屋顶或行政边界。该指数把本任务 KDE 峰值归一为 100，只用于任务内定位和分级，不是疾病概率、布雷图指数，也不能跨任务直接比较。`;
+    const fact=(title,detail)=>{const block=document.createElement('div');block.className='basis-fact';const heading=document.createElement('strong');heading.textContent=title;const description=document.createElement('span');description.textContent=detail;block.append(heading,description);evidence.appendChild(block)};
+    if(!state.risk?.run_id){fact('等待风险结果','请先完成复核和聚集分析。');return}
+    const risk=state.risk,hotspots=risk.hotspots||[];
+    fact(`人工复核保留 ${risk.summary?.accepted_target_count||0} 个目标`,'来自本任务识别结果，物品类别不能直接证明有积水或蚊虫。');
+    fact(`重点检查区域 ${hotspots.length} 处`,hotspots.length?hotspots.slice(0,6).map(item=>`${item.code} ${hotspotClusteringIndex(item)}/100 · ${item.target_count} 个`).join('；')+(hotspots.length>6?'；其余见下方定位图':''):'当前阈值下没有编号区域，仍需常规巡查。');
+    fact(`分界值 ${risk.thresholds.medium} / ${risk.thresholds.high}`,'聚集指数仅用于本任务内排序；不是疾病概率，也不能跨任务比较。');
+    const weather=state.decision?.evidence_weather;if(weather){const parts=[weather.matched_location,weather.date,weather.data_kind,weather.relative_humidity_2m_mean!=null?`平均湿度 ${weather.relative_humidity_2m_mean}%`:null,weather.precipitation_sum!=null?`降水 ${weather.precipitation_sum} mm`:null].filter(Boolean);fact('已查询的地点级天气',`${parts.join(' · ')}。来源 Open-Meteo；不是现场实测。`)}
   }
   function renderRisk(risk){
     if(risk.artifacts?.density_algorithm_version==='gaussian-grid-v6'){
@@ -1090,15 +1080,37 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
     });
     if(generated){renderDecision(generated);toast(`基于真实风险结果的处置建议版本 ${generated.version} 已生成`)}
   }
+  function addContextPrompt(value){
+    const field=qs('#contextInput');if(!field||!value)return;
+    const start=field.selectionStart,end=field.selectionEnd,prefix=field.value&&start>0?'；\n':'';
+    field.setRangeText(prefix+value,start,end,'end');field.focus();
+  }
+  async function parseContextFiles(files){
+    if(!files.length)return;
+    const status=qs('#contextFileStatus'),pick=qs('#contextPick');
+    if(files.length>3||files.some(file=>file.size>5*1024*1024||!file.size)){status.textContent='每次最多 3 个文件，单个不超过 5 MB 且不能为空。';return}
+    const form=new FormData();files.forEach(file=>form.append('files',file));pick.disabled=true;status.textContent='正在上传并解析文件…';
+    try{const result=await api.upload(`/tasks/${requireTask()}/decision-context/parse`,form,(loaded,total)=>{status.textContent=`正在上传 ${Math.round(loaded/total*100)}%，图片解析可能需要稍等…`});const field=qs('#contextInput');const additions=result.items.map(item=>`【${item.name}，自动提取，待核实】${item.text}`).join('\n');const next=[field.value.trim(),additions].filter(Boolean).join('\n');if(next.length>4000){status.textContent='提取内容超过输入上限，请缩短现有文字或分批选取重点。';return}field.value=next;status.textContent=`已解析 ${result.items.length} 个文件；请核对并编辑提取文字，再生成建议。`;field.focus()}catch(error){status.textContent=error.message||'文件解析失败';notifyError(error)}finally{pick.disabled=false}
+  }
   function renderDecision(decision){
-    const article=qs('#suggestion');article.replaceChildren();article.contentEditable='true';
-    const title=document.createElement('h3');title.textContent=decision.title;article.appendChild(title);
-    for(const priority of decision.priorities){const block=document.createElement('div');block.className=`priority${priority.level==='P1'?'':' med'}`;const heading=document.createElement('h4');heading.textContent=`优先级 ${priority.level}：${priority.heading}`;block.appendChild(heading);for(const paragraph of priority.body.split(/\n\s*\n/).filter(Boolean)){const body=document.createElement('p');body.textContent=paragraph;block.appendChild(body)}article.appendChild(block)}
-    const evidence=document.createElement('div');evidence.className='evidence';
+    const article=qs('#suggestion');article.replaceChildren();article.contentEditable='false';
+    const title=document.createElement('h3');title.textContent=decision.title;title.contentEditable='true';title.className='decision-title';article.appendChild(title);
+    const overview=document.createElement('div');overview.className='decision-overview';
+    const mapWrap=document.createElement('div'),map=document.createElement('div');map.className='decision-map';
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 900 570');svg.setAttribute('role','img');svg.setAttribute('aria-label','本任务重点检查区域定位图');
+    const mosaicId=knownMosaicArtifactId(state.risk);if(mosaicId){const image=document.createElementNS('http://www.w3.org/2000/svg','image');image.setAttribute('href',artifactUrl(mosaicId));image.setAttribute('width','900');image.setAttribute('height','570');image.setAttribute('preserveAspectRatio','none');svg.appendChild(image)}
+    const width=state.roi?.source?.width||state.mosaic?.width||1,height=state.roi?.source?.height||state.mosaic?.height||1;
+    for(const hotspot of state.risk?.hotspots||[]){const points=hotspot.geometry?.coordinates?.[0]||[];if(points.length){const polygon=document.createElementNS('http://www.w3.org/2000/svg','polygon');polygon.setAttribute('points',points.map(([x,y])=>`${x/width*900},${y/height*570}`).join(' '));polygon.setAttribute('fill',hotspot.clustering_level==='high'?'rgba(255,98,104,.22)':'rgba(255,185,74,.2)');polygon.setAttribute('stroke',hotspot.clustering_level==='high'?'#ff7278':'#ffc16a');polygon.setAttribute('stroke-width','3');svg.appendChild(polygon)}const label=document.createElementNS('http://www.w3.org/2000/svg','text');label.setAttribute('x',Math.max(20,Math.min(840,hotspot.centroid.x/width*900)));label.setAttribute('y',Math.max(25,Math.min(540,hotspot.centroid.y/height*570)));label.setAttribute('fill','#fff');label.setAttribute('stroke','#06111b');label.setAttribute('stroke-width','5');label.setAttribute('paint-order','stroke');label.setAttribute('font-size','24');label.setAttribute('font-weight','700');label.textContent=hotspot.code;svg.appendChild(label)}
+    map.appendChild(svg);const mapNote=document.createElement('div');mapNote.className='decision-map-note';mapNote.textContent=mosaicId?'编号对应本任务拼接图；边界仅供定位':'当前缺少拼接底图，编号位置仅供参考';mapWrap.append(map,mapNote);overview.appendChild(mapWrap);
+    const rank=document.createElement('div');rank.className='decision-rank-list';const hotspotMap=new Map((state.risk?.hotspots||[]).map(item=>[item.code,item]));
+    const sorted=decision.priorities.map((item,index)=>({item,index})).sort((a,b)=>a.item.level.localeCompare(b.item.level)||a.index-b.index);
+    for(const {item,index} of sorted){const button=document.createElement('button');button.type='button';button.className='decision-rank';const level=document.createElement('span');level.className=`level-pill ${item.level.toLowerCase()}`;level.textContent=item.level;const code=document.createElement('b');code.textContent=item.hotspot_code||'常规';const name=document.createElement('span');name.textContent=item.heading;const meta=document.createElement('small');const hot=hotspotMap.get(item.hotspot_code);meta.textContent=hot?`${hotspotClusteringIndex(hot)}/100 · ${hot.target_count} 个目标`:'';button.append(level,code,name,meta);button.onclick=()=>{const target=article.querySelector(`[data-decision-index="${index}"]`);if(target){target.open=true;target.scrollIntoView({behavior:'smooth',block:'center'})}};rank.appendChild(button)}overview.appendChild(rank);article.appendChild(overview);
+    for(const groupLevel of ['P1','P2','P3']){const members=sorted.filter(({item})=>item.level===groupLevel);if(!members.length)continue;const section=document.createElement('section');section.className='decision-group';const heading=document.createElement('h4');heading.textContent=`${groupLevel} · ${groupLevel==='P1'?'优先核查':groupLevel==='P2'?'近期核查':'常规巡查'}（${members.length} 处）`;section.appendChild(heading);for(const {item,index} of members){const details=document.createElement('details');details.className='decision-action';details.dataset.decisionIndex=index;details.open=index===sorted[0].index;const summary=document.createElement('summary');const code=document.createElement('b');code.textContent=item.hotspot_code?`${item.hotspot_code} · `:'';const actionHeading=document.createElement('span');actionHeading.className='decision-heading';actionHeading.contentEditable='true';actionHeading.textContent=item.heading;actionHeading.onclick=event=>event.stopPropagation();summary.append(code,actionHeading);const body=document.createElement('div');body.className='decision-body';body.contentEditable='true';body.textContent=item.body;details.append(summary,body);section.appendChild(details)}article.appendChild(section)}
+    const evidence=document.createElement('div');evidence.className='evidence decision-meta';
     const provider=decision.provider?.name||decision.source;const sourceLabel=provider==='rules'?'本地规则':`${decision.provider?.model?.startsWith('deepseek')?'DeepSeek':'AI'} · ${decision.provider?.model||provider}`;for(const value of [`版本 ${decision.version}`,new Date(decision.created_at).toLocaleString(),`来源 ${sourceLabel}`,decision.disclaimer]){const span=document.createElement('span');span.textContent=value;evidence.appendChild(span)}article.appendChild(evidence);
     text('decisionDisclaimer',decision.disclaimer);renderDecisionMode();renderDecisionEvidence();
   }
-  async function saveDecision(){if(!state.decision)throw new Error('请先生成处置建议');const blocks=qsa('#suggestion .priority'),priorities=blocks.map((block,index)=>({level:state.decision.priorities[index]?.level||'P2',hotspot_code:state.decision.priorities[index]?.hotspot_code||null,heading:block.querySelector('h4')?.textContent.replace(/^优先级 P\d：/,'')||'处置建议',body:[...block.querySelectorAll('p')].map(node=>node.textContent).join('\n\n'),evidence_refs:state.decision.priorities[index]?.evidence_refs||[]}));state.decision=await api.patch(`/tasks/${requireTask()}/decisions/${state.decision.id}`,{title:qs('#suggestion h3')?.textContent||state.decision.title,priorities,disclaimer:state.decision.disclaimer,expected_current_version:state.decision.version});renderDecision(state.decision);toast(`建议草稿已保存为版本 ${state.decision.version}`);}
+  async function saveDecision(){if(!state.decision)throw new Error('请先生成处置建议');const priorities=state.decision.priorities.map((item,index)=>{const block=qs(`#suggestion [data-decision-index="${index}"]`);return {...item,heading:block?.querySelector('.decision-heading')?.textContent.trim()||item.heading,body:block?.querySelector('.decision-body')?.textContent.trim()||item.body}});state.decision=await api.patch(`/tasks/${requireTask()}/decisions/${state.decision.id}`,{title:qs('#suggestion h3')?.textContent.trim()||state.decision.title,priorities,disclaimer:state.decision.disclaimer,expected_current_version:state.decision.version});renderDecision(state.decision);toast(`建议草稿已保存为版本 ${state.decision.version}`);}
   async function exportReport(format,button){await run(button,`正在生成 ${format.toUpperCase()}…`,async()=>{if(!state.risk?.run_id)state.risk=await api.get(`/tasks/${requireTask()}/results`);if(!state.risk?.run_id)throw new Error('请先完成真实风险分析');const resource=await api.post(`/tasks/${state.taskId}/exports`,{format,risk_run_id:state.risk.run_id,decision_version_id:state.decision?.id||null,include_detection_details:true},{'Idempotency-Key':idempotency(`export-${format}`)});const job=await waitForJob(api,resource);const url=job.result.download_url;const anchor=document.createElement('a');anchor.href=url;anchor.download='';document.body.appendChild(anchor);anchor.click();anchor.remove();toast(`${format.toUpperCase()} 已根据当前真实结果生成并开始下载`)});}
 
   // Install the API handlers before hydrating the selected task. A rendering
@@ -1150,6 +1162,9 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
   const saveButton=qs('[data-stage="3"] .stage-actions .right .btn');saveButton.onclick=()=>saveRois().catch(notifyError);qs('[data-stage="3"] .stage-actions .primary').onclick=()=>saveRois().then(()=>goStep(4)).catch(notifyError);
   let previewTimer;qs('#overlapRange').oninput=event=>{text('overlapValue',`${event.target.value}%`);clearTimeout(previewTimer);previewTimer=setTimeout(()=>previewGrid().catch(notifyError),250)};qs('[data-stage="4"] .stage-actions .primary').onclick=()=>persistGrid().catch(()=>{});qs('[data-stage="4"] .stage-actions .right .btn').onclick=()=>previewGrid().catch(notifyError);
   qs('#runModel').onclick=()=>runInference().catch(()=>{});qs('#toResults').onclick=()=>state.risk?.run_id?goStep(6):runRisk().catch(()=>{});qs('#generateAi').onclick=()=>generateDecision().catch(()=>{});
+  for(const chip of qsa('#contextPrompts .context-chip')){chip.onclick=()=>addContextPrompt(chip.dataset.context);chip.ondragstart=event=>event.dataTransfer.setData('text/plain',chip.dataset.context)}
+  const contextField=qs('#contextInput');contextField.ondragover=event=>{if(event.dataTransfer.types.includes('text/plain'))event.preventDefault()};contextField.ondrop=event=>{const value=event.dataTransfer.getData('text/plain');if(value){event.preventDefault();addContextPrompt(value)}};
+  const contextFiles=qs('#contextFiles'),contextDrop=qs('#contextDrop');qs('#contextPick').onclick=()=>contextFiles.click();contextFiles.onchange=()=>{const files=[...contextFiles.files];contextFiles.value='';void parseContextFiles(files)};contextDrop.ondragover=event=>{event.preventDefault();contextDrop.classList.add('drag')};contextDrop.ondragleave=()=>contextDrop.classList.remove('drag');contextDrop.ondrop=event=>{event.preventDefault();contextDrop.classList.remove('drag');void parseContextFiles([...event.dataTransfer.files])};
   const exportButtons=qsa('[data-stage="6"] .grid-3 .btn');[['csv',exportButtons[0]],['xlsx',exportButtons[1]],['pdf',exportButtons[2]]].forEach(([format,button])=>button.onclick=()=>exportReport(format,button).catch(()=>{}));
   const decisionButtons=qsa('[data-stage="7"] .stage-actions .right .btn');decisionButtons[0].onclick=()=>saveDecision().catch(notifyError);decisionButtons[1].onclick=()=>exportReport('pdf',decisionButtons[1]).catch(()=>{});
   document.addEventListener('click',event=>{const button=event.target.closest('.task-delete');if(!button)return;event.preventDefault();event.stopImmediatePropagation();const card=button.closest('.task-card'),taskId=card?.dataset.taskId;if(!taskId||!confirm('确定删除此任务及其影像和结果吗？'))return;api.delete(`/tasks/${taskId}`).then(()=>location.reload()).catch(notifyError)},true);

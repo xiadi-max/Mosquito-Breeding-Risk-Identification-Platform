@@ -54,4 +54,5 @@ def test_frontend_scripts_have_no_fake_business_timers():
     assert "setAttributeNS(SVG_XLINK" in integration
     assert "knownMosaicArtifactId" in integration
     assert "document.body.appendChild(badge)" not in integration
-    assert "priority.body.split" in integration
+    assert "body.textContent=item.body" in integration
+    assert "decision-rank" in integration
