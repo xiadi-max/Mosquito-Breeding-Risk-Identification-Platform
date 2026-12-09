@@ -109,6 +109,7 @@ class DecisionJobExecutor:
             task_id = job.task_id
             task = session.get(Task, task_id)
             title = f"{task.name} · 风险处置建议"
+            task_area, survey_date = task.area, task.survey_date
             stats = json.loads(risk.stats_json)
             evidence = {
                 "risk_run_id": risk.id,
@@ -132,6 +133,12 @@ class DecisionJobExecutor:
                 or snapshot.get("model") != self.settings.openai_model
                 or snapshot.get("base_url") != self.settings.openai_base_url):
                 raise JobExecutionError("DECISION_CONFIG_CHANGED", "AI 配置已变化，请重新生成建议。")
+            from app.adapters.decision.weather import WeatherLookupError, lookup, requested
+            if requested(snapshot.get("context")):
+                try:
+                    evidence["weather"] = lookup(snapshot.get("weather_location") or task_area, survey_date)
+                except WeatherLookupError as exc:
+                    raise JobExecutionError("WEATHER_LOOKUP_FAILED", str(exc), retryable=False) from None
             try:
                 content = generate(self.settings, evidence, snapshot.get("context"), title, DISCLAIMER)
             except DecisionProviderError as exc:

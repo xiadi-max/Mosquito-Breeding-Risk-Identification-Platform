@@ -38,7 +38,7 @@ class M5JobService:
             from app.adapters.decision.openai_compatible import configured
             if self.settings.decision_provider != "openai_compatible" or not configured(self.settings):
                 raise AppError(status_code=503,code="DECISION_PROVIDER_NOT_CONFIGURED",title="AI 服务未配置",detail="请在本地 AI 配置中填写服务地址、模型和 API Key，并重启程序。")
-        snapshot={"operation":"decision_generate","risk_run_id":risk.id,"risk_fingerprint":risk.input_fingerprint,"context":data.context,"provider":data.provider}
+        snapshot={"operation":"decision_generate","risk_run_id":risk.id,"risk_fingerprint":risk.input_fingerprint,"context":data.context,"weather_location":data.weather_location,"provider":data.provider}
         if data.provider == "openai_compatible":
             snapshot.update({"model":self.settings.openai_model,"base_url":self.settings.openai_base_url})
         return self._queue(task_id,JobType.DECISION_GENERATE.value,snapshot,key,"建议生成作业已进入队列")

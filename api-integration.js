@@ -1085,8 +1085,8 @@ export async function startApiIntegration({initialDashboard, toast, goStep}) {
       if(!state.risk?.run_id)state.risk=await api.get(`/tasks/${requireTask()}/results`);
       if(!state.risk?.run_id)throw new Error('请先完成真实风险分析');
       const provider=state.system?.providers?.decision?.name||state.dashboard.meta?.capabilities?.decision||'rules';
-      const resource=await api.post(`/tasks/${state.taskId}/decisions`,{risk_run_id:state.risk.run_id,context:qs('#contextInput').value.trim()||null,provider},{'Idempotency-Key':idempotency('decision')});
-      await waitForJob(api,resource);const list=await api.get(`/tasks/${state.taskId}/decisions`);generated=list.items[0];state.decision=generated;
+      const resource=await api.post(`/tasks/${state.taskId}/decisions`,{risk_run_id:state.risk.run_id,context:qs('#contextInput').value.trim()||null,weather_location:qs('#weatherLocation').value.trim()||null,provider},{'Idempotency-Key':idempotency('decision')});
+      const started=Date.now();await waitForJob(api,resource,job=>{const button=qs('#generateAi');if(button)button.textContent=`${job.current_step==='queued'?'排队等待':'正在查询证据并生成建议'} · 已等待 ${Math.floor((Date.now()-started)/1000)} 秒`});const list=await api.get(`/tasks/${state.taskId}/decisions`);generated=list.items[0];state.decision=generated;
     });
     if(generated){renderDecision(generated);toast(`基于真实风险结果的处置建议版本 ${generated.version} 已生成`)}
   }

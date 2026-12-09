@@ -51,6 +51,7 @@ class RiskResults(StrictSchema):
 class DecisionCreate(StrictSchema):
     risk_run_id: str
     context: str | None = Field(default=None, max_length=4000)
+    weather_location: str | None = Field(default=None, max_length=120)
     provider: Literal["rules", "openai_compatible"] = "rules"
 
 

@@ -17,18 +17,24 @@ def test_ai_decision_is_generated_and_persisted_with_model_and_evidence(test_set
     test_settings.openai_base_url = 'https://api.deepseek.com'
     test_settings.openai_api_key = 'unit-secret'
     test_settings.openai_model = 'deepseek-flash'
-    with patch('app.adapters.decision.openai_compatible.generate') as generate:
+    with patch('app.adapters.decision.weather.lookup', return_value={
+        'source': 'Open-Meteo', 'matched_location': '杭州', 'date': '2026-12-04',
+        'relative_humidity_2m_mean': 79,
+    }) as weather, patch('app.adapters.decision.openai_compatible.generate') as generate:
         generate.return_value = DecisionContent(title='AI巡查建议', priorities=[PriorityItem(
             level='P3', heading='现场核查', body='根据检测结果安排现场核查。', evidence_refs=[],
         )], disclaimer='专业人员确认')
         queued = migrated_client.post(f'/api/v1/tasks/{task_id}/decisions', json={
-            'risk_run_id': risk_id, 'provider': 'openai_compatible', 'context': '用户补充降雨',
+            'risk_run_id': risk_id, 'provider': 'openai_compatible', 'context': '请查调查日天气和湿度',
+            'weather_location': '杭州',
         })
         assert queued.status_code == 202, queued.text
         job = complete_job(migrated_client, test_settings, queued.json())
-        assert generate.call_args.args[2] == '用户补充降雨'
+        assert generate.call_args.args[2] == '请查调查日天气和湿度'
         evidence = generate.call_args.args[1]
         assert evidence['risk_run_id'] == risk_id and 'hotspots' in evidence
+        assert evidence['weather']['relative_humidity_2m_mean'] == 79
+        assert weather.call_args.args[0] == '杭州'
     decision = migrated_client.get(f'/api/v1/tasks/{task_id}/decisions').json()['items'][0]
     assert decision['id'] == job['result']['decision_version_id']
     assert decision['provider'] == {'name': 'openai_compatible', 'model': 'deepseek-flash'}

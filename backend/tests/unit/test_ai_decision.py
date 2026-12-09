@@ -85,3 +85,12 @@ def test_no_hotspot_empty_reference_is_normalized_without_accepting_unknown_code
         opener.return_value.open.return_value = mock_response(payload)
         result = generate(settings(), {'hotspots': []}, None, 'title', 'disclaimer')
     assert result.priorities[0].hotspot_code is None
+
+
+def test_weather_request_rejects_answer_that_omits_queried_evidence():
+    evidence = {**EVIDENCE, 'weather': {'date': '2026-12-04', 'source': 'Open-Meteo'}}
+    with patch('app.adapters.decision.openai_compatible.build_opener') as opener:
+        opener.return_value.open.return_value = mock_response()
+        with pytest.raises(DecisionProviderError) as error:
+            generate(settings(), evidence, '查询天气', 'title', 'disclaimer')
+    assert error.value.code == 'DECISION_RESPONSE_INVALID'
